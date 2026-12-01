@@ -1445,8 +1445,8 @@
       let cashDataStartRow = 2;
       let chequeDataStartRow = 2;
       let chequeSheetHasSNo = true;
-      let streetColDataStartRow = 2;
-      let specialColDataStartRow = 2;
+      let streetColLayout = { startRow: 2, numCols: 6, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: 4, colStreet: 5 };
+      let specialColLayout = { startRow: 2, numCols: 4, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: -1, colStreet: -1 };
       let clearCacheArmed = false;
       let pdfDateUserEdited = false;
 
@@ -1641,8 +1641,11 @@
                       id: b.id || `bc_cached_${idx}_${Date.now()}`,
                       stream: b.stream || 'Street Collection',
                       bookLabel: b.bookLabel || `Book #${idx + 1}`,
+                      date: b.date || '',
                       responsible: b.responsible || 'Unassigned',
-                      amount: toNum(b.amount)
+                      amount: toNum(b.amount),
+                      remarks: b.remarks || '',
+                      streetNames: b.streetNames || ''
                     }))
                 : [];
               if (!merged.sheetId) merged.sheetId = DEFAULT_SHEET_ID;
@@ -3709,10 +3712,13 @@
       }
 
       function parseBookCollectionSingleTab(rows, streamName) {
-        if (!Array.isArray(rows) || rows.length === 0) return { items: [], startRow: 2 };
+        const defaultLayout = streamName === 'Special Book Collection'
+          ? { startRow: 2, numCols: 4, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: -1, colStreet: -1 }
+          : { startRow: 2, numCols: 6, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: 4, colStreet: 5 };
+        if (!Array.isArray(rows) || rows.length === 0) return { items: [], layout: defaultLayout };
 
         // 1. Detect the real header row (skip single-cell title banners like "Street Collection")
-        const headerKeywords = ['book', 'responsible', 'resp', 'member', 'name', 'person', 'incharge', 'in-charge', 'area', 'street', 'amount', 'collect', 'total', 'receipt', 'sl', 's.no', 's no'];
+        const headerKeywords = ['book', 'date', 'responsible', 'resp', 'member', 'name', 'person', 'incharge', 'in-charge', 'area', 'street', 'amount', 'collect', 'total', 'receipt', 'remark', 'sl', 's.no', 's no'];
         let headerIdx = -1;
         let bestScore = -1;
         for (let i = 0; i < Math.min(rows.length, 8); i++) {
@@ -3730,98 +3736,76 @@
         const hdr = rows[headerIdx].map(h => String(h || '').trim().toLowerCase());
         const maxCols = Math.max(hdr.length, ...rows.slice(headerIdx + 1, headerIdx + 25).map(r => (r ? r.length : 0)));
 
-        // Helper to inspect actual column data types below the header
-        const sampleRows = rows.slice(headerIdx + 1, headerIdx + 35).filter(r => r && r.some(c => String(c || '').trim() !== ''));
         const isPureNumericCell = s => {
           const t = String(s || '').trim();
           if (!t || t === '-' || t === '—') return false;
           return /^[(]?[₹$€]?\s*(?:rs\.?|inr)?\s*-?\d[\d,]*(\.\d+)?\s*(\/-)?[)]?$/i.test(t);
         };
-        const isTextNameCell = s => {
-          const t = String(s || '').trim();
-          if (!t || isPureNumericCell(t)) return false;
-          if (/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$/.test(t)) return false;
-          return /[a-zA-Z]/.test(t);
-        };
-
-        const colStats = [];
-        for (let c = 0; c < maxCols; c++) {
-          let nonEmpty = 0, numCount = 0, textCount = 0, sumVal = 0;
-          for (const r of sampleRows) {
-            const val = String((r && r[c]) || '').trim();
-            if (!val) continue;
-            nonEmpty++;
-            if (isPureNumericCell(val)) {
-              numCount++;
-              sumVal += Math.abs(toNum(val));
-            } else if (isTextNameCell(val)) {
-              textCount++;
-            }
-          }
-          colStats.push({
-            col: c,
-            nonEmpty,
-            numRatio: nonEmpty ? numCount / nonEmpty : 0,
-            textRatio: nonEmpty ? textCount / nonEmpty : 0,
-            sumVal
-          });
-        }
+        const isDateLikeCell = s => /^\d{4}-\d{2}-\d{2}$/.test(normalizeDateStr(s));
 
         const findHeaderCol = (preds, exclude = []) => {
           return hdr.findIndex((h, idx) => !exclude.includes(idx) && h && preds.some(p => h.includes(p)));
         };
 
-        // 2. Match columns by header priority (Book -> Responsible -> Amount)
+        // 2. Match exact sheet columns by header name so reads & writes stay 100% aligned
         let colBook = findHeaderCol(['book no', 'book number', 'book #', 'book']);
         if (colBook < 0) colBook = findHeaderCol(['sl.no', 'sl no', 's.no', 's no', 'no.', '#']);
         if (colBook < 0) colBook = 0;
 
+        const colDate = findHeaderCol(['date'], [colBook]);
         let colResp = findHeaderCol(
-          ['responsible', 'resp', 'incharge', 'in-charge', 'in charge', 'member', 'name', 'person', 'holder', 'collector', 'given to', 'assigned', 'volunteer', 'area', 'street'],
-          [colBook]
+          ['responsible', 'resp', 'incharge', 'in-charge', 'in charge', 'member', 'person', 'holder', 'collector', 'given to', 'assigned', 'volunteer'],
+          [colBook, colDate]
         );
-
-        let colAmt = findHeaderCol(['collected amount', 'collection amount', 'amount', 'amt', 'total', 'collected', 'received', 'cash', 'rs', 'inr'], [colBook, colResp]);
-        if (colAmt < 0) {
-          colAmt = findHeaderCol(['collect', 'deposit', 'value', 'sum'], [colBook, colResp]);
-        }
-
-        // 3. Content-based verification: prevent numeric columns from ever being mapped to Responsible
-        if (colResp >= 0 && colStats[colResp] && colStats[colResp].numRatio >= 0.7 && colStats[colResp].textRatio < 0.25) {
-          colResp = -1;
-        }
         if (colResp < 0) {
-          const textCandidate = colStats.find(s => s.col !== colBook && s.col !== colAmt && s.nonEmpty > 0 && s.textRatio >= 0.45);
-          if (textCandidate) colResp = textCandidate.col;
+          colResp = findHeaderCol(['name'], [colBook, colDate]);
         }
 
-        // Verify Amount column is numeric (not text or colliding with Book/Responsible)
-        if (colAmt >= 0 && colStats[colAmt] && colStats[colAmt].textRatio >= 0.5) {
-          colAmt = -1;
-        }
-        if (colAmt < 0 || colAmt === colBook || colAmt === colResp) {
-          const numCandidates = colStats
-            .filter(s => s.col !== colBook && s.col !== colResp && s.nonEmpty > 0 && s.numRatio >= 0.6)
-            .sort((a, b) => b.sumVal - a.sumVal);
-          colAmt = numCandidates.length ? numCandidates[0].col : -1;
-        } else if (colStats[colAmt] && colStats[colAmt].sumVal === 0) {
-          // If matched amount column is all zeros, check if another numeric column holds the actual collection totals
-          const betterNum = colStats
-            .filter(s => s.col !== colBook && s.col !== colResp && s.nonEmpty > 0 && s.numRatio >= 0.7 && s.sumVal > 0)
-            .sort((a, b) => b.sumVal - a.sumVal)[0];
-          if (betterNum && !hdr[betterNum.col]?.includes('sl') && !hdr[betterNum.col]?.includes('book')) {
-            colAmt = betterNum.col;
-          }
-        }
+        let colAmt = findHeaderCol(
+          ['total amount', 'collected amount', 'collection amount', 'amount', 'amt', 'total', 'collected', 'received', 'rs', 'inr'],
+          [colBook, colDate, colResp]
+        );
+        const colRemarks = findHeaderCol(['remark', 'note', 'purpose', 'comment'], [colBook, colDate, colResp, colAmt]);
+        const colStreet = findHeaderCol(['street', 'area', 'location'], [colBook, colDate, colResp, colAmt, colRemarks]);
+
+        // Fallbacks only if headers were missing
+        if (colResp < 0) colResp = colDate >= 0 ? colDate + 1 : 1;
+        if (colAmt < 0) colAmt = colResp + 1;
+
+        const layout = {
+          startRow: headerIdx + 2,
+          numCols: Math.max(maxCols, colBook + 1, colResp + 1, colAmt + 1, colDate >= 0 ? colDate + 1 : 0, colRemarks >= 0 ? colRemarks + 1 : 0, colStreet >= 0 ? colStreet + 1 : 0),
+          colBook,
+          colDate,
+          colResp,
+          colAmt,
+          colRemarks,
+          colStreet
+        };
 
         const items = [];
         for (let i = headerIdx + 1; i < rows.length; i++) {
           const r = rows[i];
           if (!r || !r.some(c => String(c || '').trim() !== '')) continue;
+
           const rawBook = String((r[colBook] ?? '')).trim();
-          const rawResp = colResp >= 0 ? String((r[colResp] ?? '')).trim() : '';
+          let rawDate = colDate >= 0 ? String((r[colDate] ?? '')).trim() : '';
+          let rawResp = colResp >= 0 ? String((r[colResp] ?? '')).trim() : '';
+          const rawAmtCell = colAmt >= 0 ? String((r[colAmt] ?? '')).trim() : '';
+          let amt = toNum(rawAmtCell);
+          const remarks = colRemarks >= 0 ? String((r[colRemarks] ?? '')).trim() : '';
+          const streetNames = colStreet >= 0 ? String((r[colStreet] ?? '')).trim() : '';
+
+          // Auto-heal rows previously shifted left by 1 column (Responsible landed in Date, Amount landed in Responsible)
+          if (colDate >= 0 && rawDate && !isDateLikeCell(rawDate) && isPureNumericCell(rawResp)) {
+            const shiftedAmt = toNum(rawResp);
+            if (shiftedAmt > 0 && amt === 0) amt = shiftedAmt;
+            rawResp = rawDate;
+            rawDate = '';
+          }
+
           const resp = (rawResp && !isPureNumericCell(rawResp)) ? rawResp : streamName;
-          const amt = colAmt >= 0 ? toNum(r[colAmt]) : 0;
+          const date = isDateLikeCell(rawDate) ? normalizeDateStr(rawDate) : '';
 
           if (isBookCollectionHeaderEntry(rawResp || resp, rawBook)) continue;
           if (!rawBook && !rawResp && amt === 0) continue;
@@ -3831,11 +3815,14 @@
             id: `bc_${streamName === 'Special Book Collection' ? 'sp' : 'st'}_${i}`,
             stream: streamName,
             bookLabel,
+            date,
             responsible: resp,
-            amount: amt
+            amount: amt,
+            remarks,
+            streetNames
           });
         }
-        return { items, startRow: headerIdx + 2 };
+        return { items, layout };
       }
 
       function parseCombinedBookCollectionTab(rows) {
@@ -4012,12 +3999,12 @@
           const newBooks = [];
           if (streetRes.status === 'fulfilled' && streetRes.value.length > 1) {
             const parsedSt = parseBookCollectionSingleTab(streetRes.value, 'Street Collection');
-            streetColDataStartRow = parsedSt.startRow;
+            streetColLayout = parsedSt.layout;
             newBooks.push(...parsedSt.items);
           }
           if (specialRes.status === 'fulfilled' && specialRes.value.length > 1) {
             const parsedSp = parseBookCollectionSingleTab(specialRes.value, 'Special Book Collection');
-            specialColDataStartRow = parsedSp.startRow;
+            specialColLayout = parsedSp.layout;
             newBooks.push(...parsedSp.items);
           }
           if (newBooks.length === 0 && combinedBcRes.status === 'fulfilled' && combinedBcRes.value.length > 1) {
@@ -4047,21 +4034,54 @@
         }
       }
 
-      async function writeTabRange(tabName, startRow, endColLetter, values) {
+      async function writeTabRange(sheetName, startRow, endCol, rows) {
         const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
-        const clearRange = encodeURIComponent(`'${tabName}'!A${startRow}:${endColLetter}1000`);
-        await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${clearRange}:clear`, {
+        const clearRange = `'${sheetName}'!A${startRow}:${endCol}1000`;
+        const clearRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values:batchClear`, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${oauthToken}` }
+          headers: {
+            Authorization: `Bearer ${oauthToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ ranges: [clearRange] })
         });
-        if (!values.length) return;
-        const putRange = encodeURIComponent(`'${tabName}'!A${startRow}:${endColLetter}${startRow + values.length - 1}`);
-        const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${putRange}?valueInputOption=USER_ENTERED`, {
+        if (!clearRes.ok) throw new Error(`Clear ${sheetName} failed (${clearRes.status})`);
+        if (!Array.isArray(rows) || rows.length === 0) return;
+        const endRow = startRow + rows.length - 1;
+        const writeRange = encodeURIComponent(`'${sheetName}'!A${startRow}:${endCol}${endRow}`);
+        const putRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${writeRange}?valueInputOption=USER_ENTERED`, {
           method: 'PUT',
-          headers: { Authorization: `Bearer ${oauthToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ values })
+          headers: {
+            Authorization: `Bearer ${oauthToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ values: rows })
         });
-        if (!res.ok) throw new Error(`Write ${tabName} failed (${res.status})`);
+        if (!putRes.ok) throw new Error(`Write ${sheetName} failed (${putRes.status})`);
+      }
+
+      function buildBookCollectionSheetRows(items, layout) {
+        const cols = Math.max(
+          layout.numCols || 4,
+          layout.colBook + 1,
+          layout.colResp + 1,
+          layout.colAmt + 1,
+          layout.colDate >= 0 ? layout.colDate + 1 : 0,
+          layout.colRemarks >= 0 ? layout.colRemarks + 1 : 0,
+          layout.colStreet >= 0 ? layout.colStreet + 1 : 0
+        );
+        const endColLetter = String.fromCharCode(64 + Math.min(26, Math.max(1, cols)));
+        const values = items.map(b => {
+          const row = new Array(cols).fill('');
+          if (layout.colBook >= 0) row[layout.colBook] = b.bookLabel || '';
+          if (layout.colDate >= 0) row[layout.colDate] = b.date || '';
+          if (layout.colResp >= 0) row[layout.colResp] = b.responsible || '';
+          if (layout.colAmt >= 0) row[layout.colAmt] = toNum(b.amount);
+          if (layout.colRemarks >= 0) row[layout.colRemarks] = b.remarks || '';
+          if (layout.colStreet >= 0) row[layout.colStreet] = b.streetNames || '';
+          return row;
+        });
+        return { values, endColLetter };
       }
 
       async function pushToGoogleSheet(silent = false) {
@@ -4090,15 +4110,13 @@
           await writeTabRange(resolvedTabNames.cash, cashDataStartRow, 'F', cashRows);
           await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
 
-          if (state.hasDirtyBookCollections) {
-            const stRows = state.bookCollections
-              .filter(b => b.stream !== 'Special Book Collection')
-              .map(b => [b.bookLabel, b.responsible, toNum(b.amount)]);
-            const spRows = state.bookCollections
-              .filter(b => b.stream === 'Special Book Collection')
-              .map(b => [b.bookLabel, b.responsible, toNum(b.amount)]);
-            try { await writeTabRange(resolvedTabNames.streetCollection, streetColDataStartRow, 'C', stRows); } catch (_) {}
-            try { await writeTabRange(resolvedTabNames.specialCollection, specialColDataStartRow, 'C', spRows); } catch (_) {}
+          if (state.hasDirtyBookCollections || (!silent && state.bookCollections.length > 0)) {
+            const stItems = state.bookCollections.filter(b => b.stream !== 'Special Book Collection');
+            const spItems = state.bookCollections.filter(b => b.stream === 'Special Book Collection');
+            const stBuilt = buildBookCollectionSheetRows(stItems, streetColLayout);
+            const spBuilt = buildBookCollectionSheetRows(spItems, specialColLayout);
+            try { await writeTabRange(resolvedTabNames.streetCollection, streetColLayout.startRow, stBuilt.endColLetter, stBuilt.values); } catch (_) {}
+            try { await writeTabRange(resolvedTabNames.specialCollection, specialColLayout.startRow, spBuilt.endColLetter, spBuilt.values); } catch (_) {}
             state.hasDirtyBookCollections = false;
           }
 
