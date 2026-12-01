@@ -1443,7 +1443,7 @@
       let chequeTypeFilter = 'ALL';
       let bankDataStartRow = 3;
       let cashDataStartRow = 2;
-      let chequeDataStartRow = 3;
+      let chequeDataStartRow = 2;
       let chequeSheetHasSNo = true;
       let streetColDataStartRow = 2;
       let specialColDataStartRow = 2;
@@ -1617,8 +1617,18 @@
                     const isCleared = isStatusInCleared
                       ? /clear|paid|passed/i.test(clRaw)
                       : (/clear|paid|passed/i.test(rawSt) || /^\d{4}-\d{2}-\d{2}$/.test(normalizeDateStr(cleanedCleared)));
+                    let chequeNumber = String(c.chequeNumber || '').trim();
+                    let payee = String(c.payee || '').trim();
+                    let purpose = String(c.purpose || '').trim();
+                    if (/^(?:\d{4,12}|(?:CHQ|NEFT|UTR)[-/\s]*[A-Z0-9]+)$/i.test(purpose) && (!chequeNumber || chequeNumber === payee || !/\d/.test(chequeNumber))) {
+                      chequeNumber = purpose;
+                      purpose = '';
+                    }
                     return {
                       ...c,
+                      chequeNumber,
+                      payee,
+                      purpose,
                       clearedDate: cleanedCleared,
                       status: isCleared ? 'Cleared' : 'Pending'
                     };
@@ -3553,36 +3563,49 @@
         };
 
         const iDate = findIdx(['issue date', 'issued date', 'transfer date', 'cheque date', 'date'], chequeSheetHasSNo ? 1 : 0);
-        const iPayee = findIdx(['payee', 'party', 'beneficiary', 'favour', 'name', 'to whom'], chequeSheetHasSNo ? 2 : 1, [iDate]);
-        const iRef = findIdx(['cheque no', 'cheque #', 'chq', 'ref', 'utr', 'instrument'], chequeSheetHasSNo ? 3 : 2, [iDate, iPayee]);
-        const iAmt = findIdx(['amount', 'amt', 'value', 'rs', 'inr'], chequeSheetHasSNo ? 4 : 3, [iDate, iPayee, iRef]);
-        const iRem = findIdx(['remark', 'purpose', 'particular', 'note', 'reason'], chequeSheetHasSNo ? 5 : 4, [iDate, iPayee, iRef, iAmt]);
-        let iCleared = findIdx(['cleared date', 'clear date', 'clearing date', 'encash', 'realised', 'realized'], -1, [iDate, iPayee, iRef, iAmt]);
-        let iStatus = findIdx(['status', 'clearance', 'clearing status', 'state'], -1, [iDate, iPayee, iRef, iAmt, iCleared]);
-        const iType = findIdx(['type', 'mode'], -1, [iDate, iPayee, iRef, iAmt]);
+        const iRef = findIdx(['cheque no', 'cheque number', 'cheque #', 'chq', 'ref', 'utr', 'instrument'], chequeSheetHasSNo ? 2 : 1, [iDate]);
+        const iPayee = findIdx(['cheque name', 'payee', 'party', 'beneficiary', 'favour', 'name', 'to whom'], chequeSheetHasSNo ? 3 : 2, [iDate, iRef]);
+        const iRem = findIdx(['purpose', 'remark', 'particular', 'note', 'reason'], chequeSheetHasSNo ? 4 : 3, [iDate, iRef, iPayee]);
+        const iAmt = findIdx(['amount', 'amt', 'value', 'rs', 'inr'], chequeSheetHasSNo ? 5 : 4, [iDate, iRef, iPayee, iRem]);
+        let iCleared = findIdx(['cleared date', 'clear date', 'clearing date', 'encash', 'realised', 'realized'], -1, [iDate, iRef, iPayee, iAmt]);
+        let iStatus = findIdx(['status', 'clearance', 'clearing status', 'state'], -1, [iDate, iRef, iPayee, iAmt, iCleared]);
+        let iType = findIdx(['type', 'mode'], -1, [iDate, iRef, iPayee, iAmt]);
 
-        // Content-based verification across sample rows to prevent Status/Cleared Date mismatch
+        // Content-based verification across sample rows to prevent Status/Cleared Date/Type mismatch
         const sampleRows = rows.slice(headerIdx + 1, headerIdx + 30).filter(r => r && r.some(c => String(c || '').trim() !== ''));
         const maxCols = Math.max(hdr.length, ...sampleRows.map(r => r.length));
-        const usedFixed = [iDate, iPayee, iRef, iAmt];
+        const usedFixed = [iDate, iRef, iPayee, iAmt];
 
         const colProfile = c => {
-          let nonEmpty = 0, statusHits = 0, dateHits = 0;
+          let nonEmpty = 0, statusHits = 0, dateHits = 0, typeHits = 0;
           for (const r of sampleRows) {
             const v = String((r && r[c]) || '').trim();
             if (!v) continue;
             nonEmpty++;
             if (isStatusWord(v)) statusHits++;
             else if (isIsoDate(v)) dateHits++;
+            else if (/^(cheque|chq|neft)$/i.test(v)) typeHits++;
           }
-          return { col: c, nonEmpty, statusHits, dateHits };
+          return { col: c, nonEmpty, statusHits, dateHits, typeHits };
         };
+
+        // Detect Type column (e.g., Col I with blank header containing "Cheque" / "NEFT")
+        if (iType < 0) {
+          for (let c = 0; c < maxCols; c++) {
+            if (usedFixed.includes(c)) continue;
+            const p = colProfile(c);
+            if (p.typeHits > 0 && p.typeHits >= Math.ceil(p.nonEmpty * 0.5)) {
+              iType = c;
+              break;
+            }
+          }
+        }
 
         // Detect Status column from actual cell values if header was ambiguous or shifted
         if (iStatus < 0 || colProfile(iStatus).statusHits === 0) {
           let bestStatusCol = -1, bestHits = 0;
           for (let c = 0; c < maxCols; c++) {
-            if (usedFixed.includes(c)) continue;
+            if (usedFixed.includes(c) || c === iType) continue;
             const p = colProfile(c);
             if (p.statusHits > bestHits && p.statusHits >= Math.ceil(p.nonEmpty * 0.5)) {
               bestHits = p.statusHits;
@@ -3591,15 +3614,15 @@
           }
           if (bestStatusCol >= 0) iStatus = bestStatusCol;
         }
-        if (iStatus < 0) iStatus = chequeSheetHasSNo ? 6 : 5;
+        if (iStatus < 0) iStatus = chequeSheetHasSNo ? 7 : 6;
 
-        // Ensure Cleared Date column is not colliding with Status and actually holds dates
-        if (iCleared === iStatus || (iCleared >= 0 && colProfile(iCleared).statusHits > colProfile(iCleared).dateHits)) {
+        // Ensure Cleared Date column is not colliding with Status/Type and actually holds dates
+        if (iCleared === iStatus || iCleared === iType || (iCleared >= 0 && colProfile(iCleared).statusHits > colProfile(iCleared).dateHits)) {
           iCleared = -1;
         }
         if (iCleared < 0) {
           for (let c = 0; c < maxCols; c++) {
-            if (usedFixed.includes(c) || c === iStatus) continue;
+            if (usedFixed.includes(c) || c === iStatus || c === iType) continue;
             const p = colProfile(c);
             if (p.dateHits > 0 && p.dateHits >= Math.ceil(p.nonEmpty * 0.5)) {
               iCleared = c;
@@ -3616,11 +3639,18 @@
           let payee = String(r[iPayee] || '').trim();
           let refNo = String(r[iRef] || '').trim();
           let amt = toNum(r[iAmt]);
-          const remarks = (iRem >= 0 && iRem !== iStatus && iRem !== iCleared) ? String(r[iRem] || '').trim() : '';
+          let remarks = (iRem >= 0 && iRem !== iStatus && iRem !== iCleared && iRem !== iType) ? String(r[iRem] || '').trim() : '';
           let rawStatus = iStatus >= 0 ? String(r[iStatus] || '').trim() : '';
           let rawCleared = iCleared >= 0 ? String(r[iCleared] || '').trim() : '';
           const issuedDate = normalizeDateStr(r[iDate]);
           const explicitType = iType >= 0 ? String(r[iType] || '').trim() : '';
+
+          // Auto-heal previously shifted rows where Cheque # landed in Purpose and Payee was duplicated in Cheque Number
+          const isRefLike = v => /^(?:\d{4,12}|(?:CHQ|NEFT|UTR)[-/\s]*[A-Z0-9]+)$/i.test(String(v || '').trim());
+          if (isRefLike(remarks) && (!refNo || refNo === payee || !/\d/.test(refNo))) {
+            refNo = remarks;
+            remarks = '';
+          }
 
           // Per-row safeguard: never allow status text ("Cleared"/"Pending") inside Cleared Date
           if (isStatusWord(rawCleared)) {
@@ -4052,13 +4082,13 @@
             r.type === 'INWARD' ? r.amount : '', r.type === 'OUTWARD' ? r.amount : '', r.balance
           ]);
           const chqRows = state.cheques.map((c, i) => chequeSheetHasSNo
-            ? [i + 1, c.issuedDate || '', c.payee || '', c.chequeNumber || '', toNum(c.amount), c.purpose || '', c.status || 'Pending', c.clearedDate || '']
-            : [c.issuedDate || '', c.payee || '', c.chequeNumber || '', toNum(c.amount), c.purpose || '', c.status || 'Pending', c.clearedDate || '']
+            ? [i + 1, c.issuedDate || '', c.chequeNumber || '', c.payee || '', c.purpose || '', toNum(c.amount), c.clearedDate || '', c.status || 'Pending', c.type || 'Cheque']
+            : [c.issuedDate || '', c.chequeNumber || '', c.payee || '', c.purpose || '', toNum(c.amount), c.clearedDate || '', c.status || 'Pending', c.type || 'Cheque']
           );
 
           await writeTabRange(resolvedTabNames.bank, bankDataStartRow, 'H', bankRows);
           await writeTabRange(resolvedTabNames.cash, cashDataStartRow, 'F', cashRows);
-          await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'H' : 'G', chqRows);
+          await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
 
           if (state.hasDirtyBookCollections) {
             const stRows = state.bookCollections
