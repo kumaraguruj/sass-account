@@ -469,8 +469,11 @@
               <thead id="dashBookColThead" class="sticky-head border-b border-slate-200/80 text-[11px] uppercase tracking-wider text-slate-500">
                 <tr>
                   <th class="py-3 px-3 sm:px-4 font-semibold">Book Number</th>
+                  <th class="py-3 px-3 sm:px-4 font-semibold">Date</th>
                   <th class="py-3 px-3 sm:px-4 font-semibold">Responsible</th>
-                  <th class="py-3 px-3 sm:px-4 text-right font-semibold">Collected Amount</th>
+                  <th class="py-3 px-3 sm:px-4 text-right font-semibold">Total Amount</th>
+                  <th class="py-3 px-3 sm:px-4 font-semibold">Remarks</th>
+                  <th class="py-3 px-3 sm:px-4 font-semibold">Street Names</th>
                   <th class="py-3 px-3 sm:px-4 text-right font-semibold">% Share</th>
                   <th class="py-3 px-3 sm:px-4 text-right font-semibold">Actions</th>
                 </tr>
@@ -1278,17 +1281,37 @@
               class="min-h-[42px] w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50/60 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600" />
           </div>
           <div>
-            <label for="bookColAmount" class="block text-xs font-semibold text-slate-600 mb-1">Collected Amount</label>
+            <label for="bookColDate" class="block text-xs font-semibold text-slate-600 mb-1">Date</label>
+            <input id="bookColDate" type="date"
+              class="min-h-[42px] w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50/60 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="bookColResponsible" class="block text-xs font-semibold text-slate-600 mb-1">Responsible</label>
+            <input id="bookColResponsible" type="text" list="responsibleOptions" placeholder="e.g., Ramesh / Committee Member"
+              class="min-h-[42px] w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50/60 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600" />
+            <datalist id="responsibleOptions"></datalist>
+          </div>
+          <div>
+            <label for="bookColAmount" class="block text-xs font-semibold text-slate-600 mb-1">Total Amount</label>
             <input id="bookColAmount" type="number" step="0.01" min="0" required placeholder="0"
               class="min-h-[42px] w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50/60 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600" />
           </div>
         </div>
 
-        <div>
-          <label for="bookColResponsible" class="block text-xs font-semibold text-slate-600 mb-1">Responsible Member</label>
-          <input id="bookColResponsible" type="text" list="responsibleOptions" required placeholder="e.g., Ramesh / Committee Member"
-            class="min-h-[42px] w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50/60 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600" />
-          <datalist id="responsibleOptions"></datalist>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="bookColRemarks" class="block text-xs font-semibold text-slate-600 mb-1">Remarks</label>
+            <input id="bookColRemarks" type="text" placeholder="Optional remarks"
+              class="min-h-[42px] w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50/60 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600" />
+          </div>
+          <div>
+            <label for="bookColStreetNames" class="block text-xs font-semibold text-slate-600 mb-1">Street Names</label>
+            <input id="bookColStreetNames" type="text" placeholder="e.g., Komaleeswaranpet St"
+              class="min-h-[42px] w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50/60 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600" />
+          </div>
         </div>
 
         <div class="grid grid-cols-2 sm:flex sm:justify-end gap-2.5 pt-3 border-t border-slate-100">
@@ -1637,16 +1660,22 @@
               merged.bookCollections = Array.isArray(parsed.bookCollections)
                 ? parsed.bookCollections
                     .filter(b => b && !isBookCollectionHeaderEntry(b.responsible, b.bookLabel))
-                    .map((b, idx) => ({
-                      id: b.id || `bc_cached_${idx}_${Date.now()}`,
-                      stream: b.stream || 'Street Collection',
-                      bookLabel: b.bookLabel || `Book #${idx + 1}`,
-                      date: b.date || '',
-                      responsible: b.responsible || 'Unassigned',
-                      amount: toNum(b.amount),
-                      remarks: b.remarks || '',
-                      streetNames: b.streetNames || ''
-                    }))
+                    .map((b, idx) => {
+                      const stream = b.stream === 'Special Book Collection' ? 'Special Book Collection' : 'Street Collection';
+                      const rawResp = String(b.responsible || '').trim();
+                      const isStreamPlaceholder = rawResp.toLowerCase() === stream.toLowerCase() || rawResp.toLowerCase() === 'unassigned';
+                      const isNumericResp = /^\d[\d,]*(\.\d+)?$/.test(rawResp);
+                      return {
+                        id: b.id || `bc_cached_${idx}_${Date.now()}`,
+                        stream,
+                        bookLabel: b.bookLabel || `Book #${idx + 1}`,
+                        date: normalizeDateStr(b.date || ''),
+                        responsible: (isStreamPlaceholder || isNumericResp) ? '' : rawResp,
+                        amount: toNum(b.amount) || (isNumericResp ? toNum(rawResp) : 0),
+                        remarks: String(b.remarks || '').trim(),
+                        streetNames: String(b.streetNames || '').trim()
+                      };
+                    })
                 : [];
               if (!merged.sheetId) merged.sheetId = DEFAULT_SHEET_ID;
               if (!merged.oauthClientId) merged.oauthClientId = DEFAULT_CLIENT_ID;
@@ -2233,7 +2262,7 @@
           const stream = b.stream === 'Special Book Collection' ? 'Special Book Collection' : 'Street Collection';
           if (typeFilter !== 'ALL' && stream !== typeFilter) return false;
           if (searchQ) {
-            const hay = `${stream} ${b.bookLabel} ${b.responsible}`.toLowerCase();
+            const hay = `${stream} ${b.bookLabel} ${b.date || ''} ${b.responsible || ''} ${b.remarks || ''} ${b.streetNames || ''}`.toLowerCase();
             if (!hay.includes(searchQ)) return false;
           }
           return true;
@@ -2249,7 +2278,7 @@
                 <th class="py-3 px-3 sm:px-4 font-semibold">Book Type &amp; Responsible</th>
                 <th class="py-3 px-3 sm:px-4 font-semibold">Assigned Books</th>
                 <th class="py-3 px-3 sm:px-4 text-center font-semibold">Count</th>
-                <th class="py-3 px-3 sm:px-4 text-right font-semibold">Collected Amount</th>
+                <th class="py-3 px-3 sm:px-4 text-right font-semibold">Total Amount</th>
                 <th class="py-3 px-3 sm:px-4 text-right font-semibold">% Share</th>
                 <th class="py-3 px-3 sm:px-4 text-right font-semibold">Actions</th>
               </tr>
@@ -2272,7 +2301,7 @@
 
             const respMap = new Map();
             for (const item of stItems) {
-              const rName = String(item.responsible || 'Unassigned').trim() || 'Unassigned';
+              const rName = String(item.responsible || '').trim() || 'Unassigned';
               if (!respMap.has(rName)) respMap.set(rName, { responsible: rName, books: [], amount: 0 });
               const g = respMap.get(rName);
               g.books.push(item);
@@ -2312,7 +2341,7 @@
 
               desktopRows += `
                 <tr class="hover:bg-stone-50/70 transition">
-                  <td class="py-2.5 px-3 sm:px-4 font-semibold text-slate-900">${escapeHtml(g.responsible)}</td>
+                  <td class="py-2.5 px-3 sm:px-4 font-semibold ${g.responsible === 'Unassigned' ? 'text-slate-400 italic font-normal' : 'text-slate-900'}">${escapeHtml(g.responsible)}</td>
                   <td class="py-2.5 px-3 sm:px-4"><div class="flex flex-wrap gap-1">${chipsHtml}</div></td>
                   <td class="py-2.5 px-3 sm:px-4 text-center text-slate-600">${g.books.length}</td>
                   <td class="py-2.5 px-3 sm:px-4 text-right font-semibold text-emerald-700">${formatMoney(g.amount)}</td>
@@ -2351,13 +2380,16 @@
             mobList.innerHTML = mobileCards || '<div class="text-center text-xs text-slate-400 py-6">No book collection records found.</div>';
           }
         } else {
-          // Default mode: By Type -> Book Number -> Responsible
+          // Default mode: Exact Google Sheet columns (Book Number, Date, Responsible, Total Amount, Remarks, Street Names)
           if (thead) {
             thead.innerHTML = `
               <tr>
                 <th class="py-3 px-3 sm:px-4 font-semibold">Book Number</th>
+                <th class="py-3 px-3 sm:px-4 font-semibold">Date</th>
                 <th class="py-3 px-3 sm:px-4 font-semibold">Responsible</th>
-                <th class="py-3 px-3 sm:px-4 text-right font-semibold">Collected Amount</th>
+                <th class="py-3 px-3 sm:px-4 text-right font-semibold">Total Amount</th>
+                <th class="py-3 px-3 sm:px-4 font-semibold">Remarks</th>
+                <th class="py-3 px-3 sm:px-4 font-semibold">Street Names</th>
                 <th class="py-3 px-3 sm:px-4 text-right font-semibold">% Share</th>
                 <th class="py-3 px-3 sm:px-4 text-right font-semibold">Actions</th>
               </tr>
@@ -2381,12 +2413,25 @@
             const groupMap = new Map();
             for (const item of stItems) {
               const bLabel = String(item.bookLabel || '').trim() || 'Book';
-              const rName = String(item.responsible || 'Unassigned').trim() || 'Unassigned';
+              const rName = String(item.responsible || '').trim();
               const key = `${bLabel.toLowerCase()}||${rName.toLowerCase()}`;
-              if (!groupMap.has(key)) groupMap.set(key, { bookLabel: bLabel, responsible: rName, items: [], amount: 0 });
+              if (!groupMap.has(key)) {
+                groupMap.set(key, {
+                  bookLabel: bLabel,
+                  date: item.date || '',
+                  responsible: rName,
+                  remarks: item.remarks || '',
+                  streetNames: item.streetNames || '',
+                  items: [],
+                  amount: 0
+                });
+              }
               const g = groupMap.get(key);
               g.items.push(item);
               g.amount += toNum(item.amount);
+              if (!g.date && item.date) g.date = item.date;
+              if (item.remarks && !g.remarks.includes(item.remarks)) g.remarks = g.remarks ? `${g.remarks}; ${item.remarks}` : item.remarks;
+              if (item.streetNames && !g.streetNames.includes(item.streetNames)) g.streetNames = g.streetNames ? `${g.streetNames}; ${item.streetNames}` : item.streetNames;
             }
 
             const groups = Array.from(groupMap.values()).sort((a, b) => {
@@ -2397,11 +2442,12 @@
 
             desktopRows += `
               <tr class="bg-stone-50/90 border-y border-stone-200/80">
-                <td colspan="2" class="py-2.5 px-3 sm:px-4">
+                <td colspan="3" class="py-2.5 px-3 sm:px-4">
                   <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badgeCls}">${escapeHtml(st)}</span>
                   <span class="ml-2 text-xs text-slate-500">${stItems.length} Books · ${groups.length} Groups</span>
                 </td>
                 <td class="py-2.5 px-3 sm:px-4 text-right font-bold text-slate-900">${formatMoney(stTotal)}</td>
+                <td colspan="2" class="py-2.5 px-3 sm:px-4"></td>
                 <td class="py-2.5 px-3 sm:px-4 text-right text-xs font-semibold text-slate-600">${stPct.toFixed(1)}%</td>
                 <td class="py-2.5 px-3 sm:px-4"></td>
               </tr>
@@ -2421,12 +2467,19 @@
               const dupBadge = g.items.length > 1
                 ? `<span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-stone-200 text-slate-700">&times;${g.items.length}</span>`
                 : '';
+              const dateDisplay = g.date ? escapeHtml(formatDisplayDate(g.date)) : '<span class="text-slate-300">—</span>';
+              const respDisplay = g.responsible ? escapeHtml(g.responsible) : '<span class="text-slate-400 italic">Unassigned</span>';
+              const remarksDisplay = g.remarks ? escapeHtml(g.remarks) : '<span class="text-slate-300">—</span>';
+              const streetDisplay = g.streetNames ? escapeHtml(g.streetNames) : '<span class="text-slate-300">—</span>';
 
               desktopRows += `
                 <tr class="hover:bg-stone-50/70 transition">
                   <td class="py-2.5 px-3 sm:px-4 font-semibold text-slate-900 whitespace-nowrap font-mono text-xs">${escapeHtml(g.bookLabel)}${dupBadge}</td>
-                  <td class="py-2.5 px-3 sm:px-4 text-slate-800">${escapeHtml(g.responsible)}</td>
+                  <td class="py-2.5 px-3 sm:px-4 whitespace-nowrap text-xs text-slate-600">${dateDisplay}</td>
+                  <td class="py-2.5 px-3 sm:px-4 text-slate-800">${respDisplay}</td>
                   <td class="py-2.5 px-3 sm:px-4 text-right font-semibold text-emerald-700">${formatMoney(g.amount)}</td>
+                  <td class="py-2.5 px-3 sm:px-4 text-xs text-slate-600 max-w-[140px] truncate" title="${escapeHtml(g.remarks)}">${remarksDisplay}</td>
+                  <td class="py-2.5 px-3 sm:px-4 text-xs text-slate-600 max-w-[160px] truncate" title="${escapeHtml(g.streetNames)}">${streetDisplay}</td>
                   <td class="py-2.5 px-3 sm:px-4 text-right text-xs text-slate-500">${pct.toFixed(1)}%</td>
                   <td class="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap space-x-2.5">
                     <button type="button" data-bc-edit-group="${escapeHtml(idsAttr)}" class="text-xs font-semibold text-teal-700 hover:text-teal-900 hover:underline cursor-pointer">Update</button>
@@ -2439,8 +2492,10 @@
                 <div class="bg-white rounded-xl border border-stone-200/80 p-3 shadow-sm space-y-2">
                   <div class="flex items-start justify-between gap-2">
                     <div>
-                      <p class="font-mono font-bold text-slate-900 text-xs">${escapeHtml(g.bookLabel)}${dupBadge}</p>
-                      <p class="text-sm text-slate-700 mt-0.5">${escapeHtml(g.responsible)}</p>
+                      <p class="font-mono font-bold text-slate-900 text-xs">${escapeHtml(g.bookLabel)}${dupBadge}${g.date ? ` <span class="font-sans font-normal text-slate-500">· ${escapeHtml(formatDisplayDate(g.date))}</span>` : ''}</p>
+                      <p class="text-sm text-slate-700 mt-0.5">${respDisplay}</p>
+                      ${g.streetNames ? `<p class="text-[11px] text-slate-500 mt-0.5">Street: ${escapeHtml(g.streetNames)}</p>` : ''}
+                      ${g.remarks ? `<p class="text-[11px] text-slate-500">Remarks: ${escapeHtml(g.remarks)}</p>` : ''}
                     </div>
                     <div class="text-right shrink-0">
                       <p class="font-bold text-emerald-700 text-sm tabular-nums">${formatMoney(g.amount)}</p>
@@ -2458,7 +2513,7 @@
 
           if (metaEl) metaEl.textContent = `${groupCount} ${groupCount === 1 ? 'group' : 'groups'}`;
           if (respBody) {
-            respBody.innerHTML = desktopRows || '<tr><td colspan="5" class="py-8 text-center text-slate-400">No book collection records found.</td></tr>';
+            respBody.innerHTML = desktopRows || '<tr><td colspan="8" class="py-8 text-center text-slate-400">No book collection records found.</td></tr>';
           }
           if (mobList) {
             mobList.innerHTML = mobileCards || '<div class="text-center text-xs text-slate-400 py-6">No book collection records found.</div>';
@@ -2980,8 +3035,11 @@
         document.getElementById('bookColId').value = rec ? rec.id : '';
         setBookColModalStream(rec ? rec.stream : 'Street Collection');
         document.getElementById('bookColLabel').value = rec ? (rec.bookLabel || '') : '';
+        document.getElementById('bookColDate').value = rec ? normalizeDateStr(rec.date || '') : '';
         document.getElementById('bookColAmount').value = rec ? toNum(rec.amount) : '';
         document.getElementById('bookColResponsible').value = rec ? (rec.responsible || '') : '';
+        document.getElementById('bookColRemarks').value = rec ? (rec.remarks || '') : '';
+        document.getElementById('bookColStreetNames').value = rec ? (rec.streetNames || '') : '';
       }
 
       function openBookColModal(rec = null, groupRecords = null) {
@@ -3037,7 +3095,7 @@
           rows.push(['CHEQUE', c.id, c.issuedDate, c.type, c.chequeNumber, c.payee, c.purpose, toNum(c.amount), `${c.status}|${c.clearedDate || ''}`]);
         }
         for (const b of state.bookCollections) {
-          rows.push(['BOOK', b.id, b.stream, b.bookLabel, b.responsible, toNum(b.amount), '', '', '']);
+          rows.push(['BOOK', b.id, b.stream, b.bookLabel, b.date || '', b.responsible || '', toNum(b.amount), b.remarks || '', b.streetNames || '']);
         }
         downloadCsvFile(headers, rows, `sass_full_backup_${todayIso()}.csv`);
         showToast('Full CSV backup downloaded.');
@@ -3083,13 +3141,22 @@
               clearedDate: normalizeDateStr(cld)
             });
           } else if (sec === 'BOOK') {
-            if (!isBookCollectionHeaderEntry(r[4], r[3])) {
+            const hasExtendedCols = /^\d{4}-\d{2}-\d{2}$/.test(normalizeDateStr(r[4])) || r[6] !== '' || r[7] !== '' || r[8] !== '';
+            const bDate = hasExtendedCols ? normalizeDateStr(r[4]) : '';
+            const bResp = hasExtendedCols ? (r[5] || '') : (r[4] || '');
+            const bAmt = hasExtendedCols ? toNum(r[6]) : toNum(r[5]);
+            const bRem = hasExtendedCols ? (r[7] || '') : '';
+            const bStreet = hasExtendedCols ? (r[8] || '') : '';
+            if (!isBookCollectionHeaderEntry(bResp, r[3])) {
               bookCollections.push({
                 id: r[1] || `b_res_${i}_${Date.now()}`,
                 stream: r[2] === 'Special Book Collection' ? 'Special Book Collection' : 'Street Collection',
                 bookLabel: r[3] || `Book #${i}`,
-                responsible: r[4] || 'Unassigned',
-                amount: toNum(r[5])
+                date: bDate,
+                responsible: bResp,
+                amount: bAmt,
+                remarks: bRem,
+                streetNames: bStreet
               });
             }
           }
@@ -3369,20 +3436,20 @@
         const bcBody = bcGrouped.length
           ? bcGrouped.map(b => {
               const pct = totalBookAmt > 0 ? `${((toNum(b.amount) / totalBookAmt) * 100).toFixed(1)}%` : '0.0%';
-              return [b.stream, b.bookLabel, b.responsible, formatMoneyPdf(b.amount), pct];
+              return [b.stream, b.bookLabel, b.date ? formatDisplayDate(b.date) : '-', b.responsible || '-', formatMoneyPdf(b.amount), b.remarks || '-', b.streetNames || '-', pct];
             })
-          : [['-', '-', 'No Book Collection data', formatMoneyPdf(0), '0.0%']];
+          : [['-', '-', '-', 'No Book Collection data', formatMoneyPdf(0), '-', '-', '0.0%']];
         if (bcGrouped.length) {
-          bcBody.push(['TOTAL', `${validBooks.length} Books`, `Street: ${formatMoneyPdf(streetAmt)} | Special: ${formatMoneyPdf(specialAmt)}`, formatMoneyPdf(totalBookAmt), totalBookAmt > 0 ? '100.0%' : '0.0%']);
+          bcBody.push(['TOTAL', `${validBooks.length} Books`, '', `Street: ${formatMoneyPdf(streetAmt)} | Special: ${formatMoneyPdf(specialAmt)}`, formatMoneyPdf(totalBookAmt), '', '', totalBookAmt > 0 ? '100.0%' : '0.0%']);
         }
         doc.autoTable({
           startY: y,
           margin: { left: margin, right: margin },
-          head: [['Book Type', 'Book Number', 'Responsible', 'Amount', '% Share']],
+          head: [['Book Type', 'Book No.', 'Date', 'Responsible', 'Total Amount', 'Remarks', 'Street Names', '% Share']],
           body: bcBody,
-          styles: { fontSize: 7.4, cellPadding: 1.7 },
+          styles: { fontSize: 7.0, cellPadding: 1.6 },
           headStyles: { fillColor: [15, 61, 58], textColor: 255 },
-          columnStyles: { 3: { halign: 'right', fontStyle: 'bold' }, 4: { halign: 'right' } },
+          columnStyles: { 4: { halign: 'right', fontStyle: 'bold' }, 7: { halign: 'right' } },
           didParseCell: d => {
             if (bcGrouped.length && d.section === 'body' && d.row.index === bcBody.length - 1) {
               d.cell.styles.fontStyle = 'bold';
@@ -3800,15 +3867,23 @@
           if (colDate >= 0 && rawDate && !isDateLikeCell(rawDate) && isPureNumericCell(rawResp)) {
             const shiftedAmt = toNum(rawResp);
             if (shiftedAmt > 0 && amt === 0) amt = shiftedAmt;
-            rawResp = rawDate;
+            rawResp = rawDate.toLowerCase() === streamName.toLowerCase() ? '' : rawDate;
+            rawDate = '';
+          } else if (isPureNumericCell(rawResp)) {
+            const shiftedAmt = toNum(rawResp);
+            if (shiftedAmt > 0 && amt === 0) amt = shiftedAmt;
+            rawResp = '';
+          }
+
+          if (rawDate && !isDateLikeCell(rawDate) && rawDate.toLowerCase() === streamName.toLowerCase()) {
             rawDate = '';
           }
 
-          const resp = (rawResp && !isPureNumericCell(rawResp)) ? rawResp : streamName;
+          const cleanedResp = (rawResp && !isPureNumericCell(rawResp) && rawResp.toLowerCase() !== streamName.toLowerCase()) ? rawResp : '';
           const date = isDateLikeCell(rawDate) ? normalizeDateStr(rawDate) : '';
 
-          if (isBookCollectionHeaderEntry(rawResp || resp, rawBook)) continue;
-          if (!rawBook && !rawResp && amt === 0) continue;
+          if (isBookCollectionHeaderEntry(rawResp || cleanedResp, rawBook)) continue;
+          if (!rawBook && !cleanedResp && amt === 0) continue;
 
           const bookLabel = /^\d+$/.test(rawBook) ? `Book #${rawBook}` : (rawBook || `Book #${items.length + 1}`);
           items.push({
@@ -3816,7 +3891,7 @@
             stream: streamName,
             bookLabel,
             date,
-            responsible: resp,
+            responsible: cleanedResp,
             amount: amt,
             remarks,
             streetNames
@@ -4311,18 +4386,21 @@
           const stream = document.getElementById('bookColStream').value || 'Street Collection';
           const rawLabel = document.getElementById('bookColLabel').value.trim();
           const bookLabel = /^\d+$/.test(rawLabel) ? `Book #${rawLabel}` : rawLabel;
-          const responsible = document.getElementById('bookColResponsible').value.trim() || 'Unassigned';
+          const date = normalizeDateStr(document.getElementById('bookColDate').value);
+          const responsible = document.getElementById('bookColResponsible').value.trim();
           const amount = toNum(document.getElementById('bookColAmount').value);
+          const remarks = document.getElementById('bookColRemarks').value.trim();
+          const streetNames = document.getElementById('bookColStreetNames').value.trim();
 
           if (id) {
             const idx = state.bookCollections.findIndex(b => b.id === id);
             if (idx >= 0) {
-              state.bookCollections[idx] = { ...state.bookCollections[idx], stream, bookLabel, responsible, amount };
+              state.bookCollections[idx] = { ...state.bookCollections[idx], stream, bookLabel, date, responsible, amount, remarks, streetNames };
               // Refresh multi-book switcher option text if open
               const switcher = document.getElementById('bookColSwitcher');
               if (switcher && !document.getElementById('bookColSwitcherWrap').classList.contains('hidden')) {
                 const opt = Array.from(switcher.options).find(o => o.value === id);
-                if (opt) opt.textContent = `${bookLabel} — ${responsible} (${formatMoney(amount)})`;
+                if (opt) opt.textContent = `${bookLabel} — ${responsible || 'Unassigned'} (${formatMoney(amount)})`;
               } else {
                 closeBookColModal();
               }
@@ -4331,10 +4409,12 @@
           } else {
             state.bookCollections.push({
               id: `bc_local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              stream, bookLabel, responsible, amount
+              stream, bookLabel, date, responsible, amount, remarks, streetNames
             });
             document.getElementById('bookColLabel').value = '';
             document.getElementById('bookColAmount').value = '';
+            document.getElementById('bookColRemarks').value = '';
+            document.getElementById('bookColStreetNames').value = '';
             document.getElementById('bookColLabel').focus();
             showToast(`Added ${bookLabel}. Ready for next book or click Close.`);
           }
@@ -4559,8 +4639,8 @@
 
         on('btnExportBookColCsvPanel', 'click', () => {
           downloadCsvFile(
-            ['Book Type', 'Book Number', 'Responsible', 'Collected Amount'],
-            state.bookCollections.map(b => [b.stream, b.bookLabel, b.responsible, toNum(b.amount)]),
+            ['Book Type', 'Book Number', 'Date', 'Responsible', 'Total Amount', 'Remarks', 'Street Names'],
+            state.bookCollections.map(b => [b.stream, b.bookLabel, b.date || '', b.responsible || '', toNum(b.amount), b.remarks || '', b.streetNames || '']),
             'Book_Collections_2026.csv'
           );
           showToast('Book Collection CSV exported.');
