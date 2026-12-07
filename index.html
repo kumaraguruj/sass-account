@@ -1522,8 +1522,8 @@
       let state = loadState();
       let oauthToken = '';
       let oauthTokenExpiry = 0;
+      let hasPulledAfterSignIn = false;
       let tokenClient = null;
-      let pendingAuthCallback = null;
       let isSyncInProgress = false;
       let lastWriteTimestamp = 0;
       let autoPullTimerId = null;
@@ -3008,7 +3008,7 @@
         if (btnBanner) btnBanner.textContent = connected ? 'Push Now' : 'Connect Google';
         if (bannerText) {
           bannerText.innerHTML = connected
-            ? 'Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Google OAuth 2.0 two-way sync active (auto-pull every 5s).'
+            ? 'Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Google OAuth 2.0 active (auto-pull every 5s · manual push via Push Now).'
             : 'Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Live public sheet reading active; connect Google OAuth 2.0 for two-way writes &amp; 5-second auto-sync.';
         }
       }
@@ -4050,64 +4050,66 @@
         return Boolean(oauthToken && Date.now() < oauthTokenExpiry - 10000);
       }
 
-      function requestGoogleSignIn(onSuccess) {
+      function requestGoogleSignIn() {
         if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
           showToast('Google Identity Services not loaded yet. Please try again.');
           return;
         }
         const clientId = (state.oauthClientId || DEFAULT_CLIENT_ID).trim();
-        pendingAuthCallback = onSuccess || null;
         tokenClient = window.google.accounts.oauth2.initTokenClient({
           client_id: clientId,
           scope: SHEETS_SCOPE,
-          callback: resp => {
+          callback: async resp => {
+            if (resp && resp.error) {
+              showToast(`Google sign-in failed: ${resp.error}`);
+              return;
+            }
             if (resp && resp.access_token) {
               oauthToken = resp.access_token;
-              oauthTokenExpiry = Date.now() + (Number(resp.expires_in || 3500) * 1000);
+              oauthTokenExpiry = Date.now() + ((Number(resp.expires_in) || 3500) * 1000);
+              hasPulledAfterSignIn = false;
               try {
                 sessionStorage.setItem(SESSION_TOKEN_KEY, JSON.stringify({ token: oauthToken, expiry: oauthTokenExpiry }));
               } catch (_) {}
               updateOauthUi();
-              showToast('Connected to Google Sheets (Two-Way Sync enabled).');
-              if (typeof pendingAuthCallback === 'function') {
-                const cb = pendingAuthCallback;
-                pendingAuthCallback = null;
-                cb();
-              } else {
-                syncAllFromGoogleSheet(false);
-              }
+              showToast('Signed in with Google. Pulling latest data from Google Sheet...');
+              await syncAllFromGoogleSheet(false);
             }
           }
         });
-        tokenClient.requestAccessToken({ prompt: hasValidOAuthToken() ? '' : 'consent' });
+        tokenClient.requestAccessToken({ prompt: '' });
       }
 
       function signOutGoogle() {
-        if (oauthToken && window.google && window.google.accounts && window.google.accounts.oauth2) {
-          try { window.google.accounts.oauth2.revoke(oauthToken); } catch (_) {}
-        }
         oauthToken = '';
         oauthTokenExpiry = 0;
+        hasPulledAfterSignIn = false;
         try { sessionStorage.removeItem(SESSION_TOKEN_KEY); } catch (_) {}
         updateOauthUi();
-        showToast('Signed out of Google OAuth.');
+        showToast('Signed out of Google. Switched to Public Read mode.');
       }
 
-      async function fetchSheetViaApi(sheetName) {
-        const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
-        const range = encodeURIComponent(`'${sheetName}'!A1:M1000`);
-        const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}?valueRenderOption=FORMATTED_VALUE`;
-        const res = await fetch(url, { headers: { Authorization: `Bearer ${oauthToken}` } });
-        if (!res.ok) throw new Error(`API ${res.status}`);
-        const json = await res.json();
-        return Array.isArray(json.values) ? json.values : [];
+      async function fetchTabViaOAuth(sheetId, tabName) {
+        const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(tabName)}`;
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${oauthToken}` }
+        });
+        if (res.status === 401) {
+          oauthToken = '';
+          oauthTokenExpiry = 0;
+          hasPulledAfterSignIn = false;
+          updateOauthUi();
+          throw new Error('OAuth session expired. Please sign in again.');
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status} reading ${tabName}`);
+        const data = await res.json();
+        return Array.isArray(data.values) ? data.values : [];
       }
 
-      async function fetchSheetViaGviz(sheetName) {
-        const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
-        const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}&_t=${Date.now()}`;
+      async function fetchTabViaGviz(sheetId, tabName) {
+        const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}&_t=${Date.now()}`;
         const res = await fetch(url, { mode: 'cors' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status} reading ${tabName}`);
         const text = await res.text();
         if (text.trim().startsWith('<!DOCTYPE') || text.includes('accounts.google.com')) {
           throw new Error('Sheet is private');
@@ -4115,86 +4117,106 @@
         return parseCsvText(text);
       }
 
-      async function readSheetTab(sheetName) {
+      async function fetchTabRows(sheetId, tabName) {
         if (hasValidOAuthToken()) {
-          try { return await fetchSheetViaApi(sheetName); } catch (_) { /* fallback to gviz */ }
+          return fetchTabViaOAuth(sheetId, tabName);
         }
-        return await fetchSheetViaGviz(sheetName);
+        return fetchTabViaGviz(sheetId, tabName);
       }
 
       async function syncAllFromGoogleSheet(silent = false) {
         if (isSyncInProgress) return;
-        if (silent && (state.hasDirtyLocalChanges || state.hasDirtyBookCollections || Date.now() - lastWriteTimestamp < 6000)) return;
+        if (silent && (state.hasDirtyLocalChanges || state.hasDirtyBookCollections)) return;
+
         isSyncInProgress = true;
         document.querySelectorAll('.sync-icon').forEach(el => el.classList.add('animate-spin'));
 
-        try {
-          let pulledAny = false;
+        const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
+        let pulledAny = false;
 
-          const [bankRes, cashRes, chqRes, streetRes, specialRes, combinedBcRes] = await Promise.allSettled([
-            readSheetTab(resolvedTabNames.bank),
-            readSheetTab(resolvedTabNames.cash),
-            readSheetTab(resolvedTabNames.cheques),
-            readSheetTab(resolvedTabNames.streetCollection),
-            readSheetTab(resolvedTabNames.specialCollection),
-            readSheetTab(resolvedTabNames.bookCollection)
+        try {
+          const [bankRes, cashRes, chqRes, streetRes, specialRes] = await Promise.allSettled([
+            fetchTabRows(sheetId, resolvedTabNames.bank),
+            fetchTabRows(sheetId, resolvedTabNames.cash),
+            fetchTabRows(sheetId, resolvedTabNames.cheques),
+            fetchTabRows(sheetId, resolvedTabNames.streetCollection),
+            fetchTabRows(sheetId, resolvedTabNames.specialCollection)
           ]);
 
-          const newEntries = [];
-          if (bankRes.status === 'fulfilled' && bankRes.value.length > 0) {
+          let nextBankEntries = null;
+          let nextCashEntries = null;
+
+          if (bankRes.status === 'fulfilled' && Array.isArray(bankRes.value)) {
             const parsedBank = parseBookRows(bankRes.value, 'Bank');
             if (parsedBank.opening > 0) state.openingBank = parsedBank.opening;
-            newEntries.push(...parsedBank.entries);
+            nextBankEntries = parsedBank.entries;
             pulledAny = true;
-          }
-          if (cashRes.status === 'fulfilled' && cashRes.value.length > 0) {
-            const parsedCash = parseBookRows(cashRes.value, 'Cash');
-            if (parsedCash.opening > 0) state.openingCash = parsedCash.opening;
-            newEntries.push(...parsedCash.entries);
-            pulledAny = true;
-          }
-          if (bankRes.status === 'fulfilled' || cashRes.status === 'fulfilled') {
-            state.entries = newEntries;
-            state.hasDirtyLocalChanges = false;
           }
 
-          if (chqRes.status === 'fulfilled' && chqRes.value.length > 0) {
+          if (cashRes.status === 'fulfilled' && Array.isArray(cashRes.value)) {
+            const parsedCash = parseBookRows(cashRes.value, 'Cash');
+            if (parsedCash.opening > 0) state.openingCash = parsedCash.opening;
+            nextCashEntries = parsedCash.entries;
+            pulledAny = true;
+          }
+
+          if (nextBankEntries !== null || nextCashEntries !== null) {
+            const keptBank = nextBankEntries !== null ? nextBankEntries : state.entries.filter(e => e.book !== 'Cash');
+            const keptCash = nextCashEntries !== null ? nextCashEntries : state.entries.filter(e => e.book === 'Cash');
+            state.entries = keptBank.concat(keptCash);
+          }
+
+          if (chqRes.status === 'fulfilled' && Array.isArray(chqRes.value)) {
             state.cheques = parseChequeRows(chqRes.value);
             pulledAny = true;
           }
 
-          const newBooks = [];
-          if (streetRes.status === 'fulfilled' && streetRes.value.length > 1) {
+          let pulledBooks = [];
+          let gotSeparateBookTabs = false;
+          if (streetRes.status === 'fulfilled' && Array.isArray(streetRes.value) && streetRes.value.length > 0) {
             const parsedSt = parseBookCollectionSingleTab(streetRes.value, 'Street Collection');
             streetColLayout = parsedSt.layout;
-            newBooks.push(...parsedSt.items);
+            pulledBooks = pulledBooks.concat(parsedSt.items);
+            gotSeparateBookTabs = true;
+            pulledAny = true;
           }
-          if (specialRes.status === 'fulfilled' && specialRes.value.length > 1) {
+          if (specialRes.status === 'fulfilled' && Array.isArray(specialRes.value) && specialRes.value.length > 0) {
             const parsedSp = parseBookCollectionSingleTab(specialRes.value, 'Special Book Collection');
             specialColLayout = parsedSp.layout;
-            newBooks.push(...parsedSp.items);
-          }
-          if (newBooks.length === 0 && combinedBcRes.status === 'fulfilled' && combinedBcRes.value.length > 1) {
-            newBooks.push(...parseCombinedBookCollectionTab(combinedBcRes.value));
-          }
-          if (newBooks.length > 0) {
-            state.bookCollections = newBooks;
-            state.hasDirtyBookCollections = false;
+            pulledBooks = pulledBooks.concat(parsedSp.items);
+            gotSeparateBookTabs = true;
             pulledAny = true;
           }
 
+          if (!gotSeparateBookTabs) {
+            try {
+              const combinedRows = await fetchTabRows(sheetId, resolvedTabNames.bookCollection);
+              if (Array.isArray(combinedRows) && combinedRows.length > 1) {
+                pulledBooks = parseCombinedBookCollectionTab(combinedRows);
+                pulledAny = true;
+              }
+            } catch (_) { /* optional fallback tab */ }
+          }
+
+          if (pulledBooks.length > 0 || gotSeparateBookTabs) {
+            state.bookCollections = pulledBooks;
+          }
+
           if (pulledAny) {
+            if (hasValidOAuthToken()) hasPulledAfterSignIn = true;
+            state.hasDirtyLocalChanges = false;
+            state.hasDirtyBookCollections = false;
             state.lastRefreshed = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
             syncDefaultPdfDate();
             saveState();
             renderAll();
             if (!silent) showToast('Synced latest data from Google Sheet.');
           } else if (!silent) {
-            showToast('Could not read sheet tabs. Sign in with Google or check sharing settings.');
+            showToast('Could not read sheet tabs. Check sharing permissions or sign in with Google.');
           }
         } catch (err) {
           console.error('syncAllFromGoogleSheet:', err);
-          if (!silent) showToast(`Sync failed: ${err.message || 'Check network/permissions'}`);
+          if (!silent) showToast(`Sync failed: ${err.message || 'Check network'}`);
         } finally {
           isSyncInProgress = false;
           document.querySelectorAll('.sync-icon').forEach(el => el.classList.remove('animate-spin'));
@@ -4204,58 +4226,69 @@
       async function writeTabRange(sheetName, startRow, endCol, rows) {
         const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
         const clearRange = `'${sheetName}'!A${startRow}:${endCol}1000`;
-        const clearRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values:batchClear`, {
+        const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(clearRange)}:clear`;
+        const clearRes = await fetch(clearUrl, {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${oauthToken}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ ranges: [clearRange] })
+          headers: { Authorization: `Bearer ${oauthToken}` }
         });
-        if (!clearRes.ok) throw new Error(`Clear ${sheetName} failed (${clearRes.status})`);
+        if (!clearRes.ok) {
+          throw new Error(`Failed to clear ${sheetName} (HTTP ${clearRes.status})`);
+        }
         if (!Array.isArray(rows) || rows.length === 0) return;
-        const endRow = startRow + rows.length - 1;
-        const writeRange = encodeURIComponent(`'${sheetName}'!A${startRow}:${endCol}${endRow}`);
-        const putRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${writeRange}?valueInputOption=USER_ENTERED`, {
+
+        const writeRange = `'${sheetName}'!A${startRow}:${endCol}${startRow + rows.length - 1}`;
+        const writeUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(writeRange)}?valueInputOption=USER_ENTERED`;
+        const writeRes = await fetch(writeUrl, {
           method: 'PUT',
           headers: {
             Authorization: `Bearer ${oauthToken}`,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify({ values: rows })
+          body: JSON.stringify({ range: writeRange, majorDimension: 'ROWS', values: rows })
         });
-        if (!putRes.ok) throw new Error(`Write ${sheetName} failed (${putRes.status})`);
+        if (!writeRes.ok) {
+          throw new Error(`Failed to write ${sheetName} (HTTP ${writeRes.status})`);
+        }
+      }
+
+      function colIndexToLetter(idx) {
+        let n = Math.max(0, idx) + 1;
+        let out = '';
+        while (n > 0) {
+          const rem = (n - 1) % 26;
+          out = String.fromCharCode(65 + rem) + out;
+          n = Math.floor((n - 1) / 26);
+        }
+        return out || 'A';
       }
 
       function buildBookCollectionSheetRows(items, layout) {
-        const cols = Math.max(
-          layout.numCols || 4,
-          layout.colBook + 1,
-          layout.colResp + 1,
-          layout.colAmt + 1,
-          layout.colDate >= 0 ? layout.colDate + 1 : 0,
-          layout.colRemarks >= 0 ? layout.colRemarks + 1 : 0,
-          layout.colStreet >= 0 ? layout.colStreet + 1 : 0
-        );
-        const endColLetter = String.fromCharCode(64 + Math.min(26, Math.max(1, cols)));
-        const values = items.map(b => {
-          const row = new Array(cols).fill('');
-          if (layout.colBook >= 0) row[layout.colBook] = b.bookLabel || '';
-          if (layout.colDate >= 0) row[layout.colDate] = b.date || '';
-          if (layout.colResp >= 0) row[layout.colResp] = b.responsible || '';
-          if (layout.colAmt >= 0) row[layout.colAmt] = toNum(b.amount);
-          if (layout.colRemarks >= 0) row[layout.colRemarks] = b.remarks || '';
-          if (layout.colStreet >= 0) row[layout.colStreet] = b.streetNames || '';
+        const numCols = Math.max(layout.numCols || 4, layout.colBook + 1, layout.colResp + 1, layout.colAmt + 1);
+        const endColLetter = colIndexToLetter(numCols - 1);
+        const values = items.map(item => {
+          const row = new Array(numCols).fill('');
+          if (layout.colBook >= 0) row[layout.colBook] = item.bookLabel || '';
+          if (layout.colDate >= 0) row[layout.colDate] = item.date || '';
+          if (layout.colResp >= 0) row[layout.colResp] = item.responsible || '';
+          if (layout.colAmt >= 0) row[layout.colAmt] = toNum(item.amount);
+          if (layout.colRemarks >= 0) row[layout.colRemarks] = item.remarks || '';
+          if (layout.colStreet >= 0) row[layout.colStreet] = item.streetNames || '';
           return row;
         });
         return { values, endColLetter };
       }
 
-      async function pushToGoogleSheet(silent = false) {
+      async function pushToGoogleSheet() {
         if (!hasValidOAuthToken()) {
-          if (!silent) {
-            requestGoogleSignIn(() => pushToGoogleSheet(false));
-          }
+          showToast('Sign in with Google first — sheet data will be pulled before pushing.');
+          requestGoogleSignIn();
+          return;
+        }
+        if (!hasPulledAfterSignIn) {
+          showToast('Pulling latest data from Google Sheet before pushing...');
+          await syncAllFromGoogleSheet(false);
+          if (!hasPulledAfterSignIn) return;
+          showToast('Latest sheet data pulled. Click Push Now again to push changes.');
           return;
         }
         try {
@@ -4277,7 +4310,7 @@
           await writeTabRange(resolvedTabNames.cash, cashDataStartRow, 'F', cashRows);
           await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
 
-          if (state.hasDirtyBookCollections || (!silent && state.bookCollections.length > 0)) {
+          if (state.hasDirtyBookCollections || state.bookCollections.length > 0) {
             const stItems = state.bookCollections.filter(b => b.stream !== 'Special Book Collection');
             const spItems = state.bookCollections.filter(b => b.stream === 'Special Book Collection');
             const stBuilt = buildBookCollectionSheetRows(stItems, streetColLayout);
@@ -4291,10 +4324,10 @@
           state.lastRefreshed = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
           saveState();
           renderAll();
-          if (!silent) showToast('Saved changes to Google Sheet.');
+          showToast('Saved changes to Google Sheet.');
         } catch (err) {
           console.error('pushToGoogleSheet:', err);
-          if (!silent) showToast(`Push failed: ${err.message || 'Check permissions'}`);
+          showToast(`Push failed: ${err.message || 'Check permissions'}`);
         }
       }
 
@@ -4358,11 +4391,11 @@
         on('btnManualSyncMobile', 'click', () => syncAllFromGoogleSheet(false));
         on('btnSyncBookCol', 'click', () => syncAllFromGoogleSheet(false));
         on('btnSyncNowPanel', 'click', () => syncAllFromGoogleSheet(false));
-        on('btnPushNow', 'click', () => pushToGoogleSheet(false));
+        on('btnPushNow', 'click', () => pushToGoogleSheet());
         on('btnGoogleSignIn', 'click', () => requestGoogleSignIn());
         on('btnGoogleSignOut', 'click', signOutGoogle);
         on('btnBannerSignIn', 'click', () => {
-          if (hasValidOAuthToken()) pushToGoogleSheet(false);
+          if (hasValidOAuthToken()) pushToGoogleSheet();
           else requestGoogleSignIn();
         });
 
@@ -4466,7 +4499,6 @@
             saveState();
             renderAll();
             showToast('Book collection record deleted.');
-            if (hasValidOAuthToken()) pushToGoogleSheet(true);
           }
         };
         on('dashResponsibleBody', 'click', handleBookColActionClick);
@@ -4513,7 +4545,6 @@
           state.hasDirtyBookCollections = true;
           saveState();
           renderAll();
-          if (hasValidOAuthToken()) pushToGoogleSheet(true);
         });
 
         // Add / Edit Ledger Entry Modal (Stays open on NEW entry save)
@@ -4555,7 +4586,6 @@
           syncDefaultPdfDate();
           saveState();
           renderAll();
-          if (hasValidOAuthToken()) pushToGoogleSheet(true);
         });
 
         // Edit / Delete Ledger Entries (BankBook & CashBook)
@@ -4573,7 +4603,6 @@
             saveState();
             renderAll();
             showToast('Entry deleted.');
-            if (hasValidOAuthToken()) pushToGoogleSheet(true);
           }
         };
         ['bankTableBody', 'bankMobileList', 'cashTableBody', 'cashMobileList'].forEach(id => on(id, 'click', handleLedgerClick));
@@ -4649,7 +4678,6 @@
           closeContraModal();
           renderAll();
           showToast('Contra transfer recorded in BankBook & CashBook.');
-          if (hasValidOAuthToken()) pushToGoogleSheet(true);
         });
 
         // Cheques & NEFT Modal & Filters
@@ -4703,7 +4731,6 @@
           saveState();
           closeChequeModal();
           renderAll();
-          if (hasValidOAuthToken()) pushToGoogleSheet(true);
         });
 
         const handleChequeClick = e => {
@@ -4718,7 +4745,6 @@
               saveState();
               renderAll();
               showToast(`Marked as ${state.cheques[idx].status}.`);
-              if (hasValidOAuthToken()) pushToGoogleSheet(true);
             }
             return;
           }
@@ -4735,7 +4761,6 @@
             saveState();
             renderAll();
             showToast('Cheque / NEFT record deleted.');
-            if (hasValidOAuthToken()) pushToGoogleSheet(true);
           }
         };
         on('chequesTableBody', 'click', handleChequeClick);
