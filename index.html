@@ -4837,6 +4837,7 @@
           closeContraModal();
           renderAll();
           showToast('Contra transfer recorded in BankBook & CashBook.');
+          scheduleAutoPushAfterSave('Transfer recorded');
         });
 
         // Cheques & NEFT Modal & Filters
