@@ -4331,6 +4331,52 @@
         }
       }
 
+      // =========================================================================
+      // AUTO-PUSH AFTER SAVE ENTRY
+      // =========================================================================
+      const AUTO_PUSH_DEBOUNCE_MS = 1500;
+      let autoPushTimerId = null;
+      let isPushInProgress = false;
+      let autoPushQueued = false;
+
+      /**
+       * Pushes to Google Sheet shortly after a ledger entry is saved. Rapid
+       * entries (the modal stays open for the next one) are coalesced into one
+       * push, and a save during a running push queues exactly one more.
+       * Never pulls first: a pull here would replace the entry just saved.
+       */
+      function scheduleAutoPushAfterSave() {
+        if (!hasValidOAuthToken()) {
+          showToast('Entry saved on this device. Connect Google to save it to the sheet.', 4500);
+          return;
+        }
+        if (!hasPulledAfterSignIn) {
+          showToast('Entry saved on this device. Sheet not loaded yet: click Push Now once sync finishes.', 5000);
+          return;
+        }
+        if (autoPushTimerId) clearTimeout(autoPushTimerId);
+        autoPushTimerId = setTimeout(runAutoPush, AUTO_PUSH_DEBOUNCE_MS);
+      }
+
+      async function runAutoPush() {
+        autoPushTimerId = null;
+        if (isPushInProgress) {
+          autoPushQueued = true;
+          return;
+        }
+        if (!state.hasDirtyLocalChanges && !state.hasDirtyBookCollections) return;
+        isPushInProgress = true;
+        try {
+          await pushToGoogleSheet();
+        } finally {
+          isPushInProgress = false;
+          if (autoPushQueued) {
+            autoPushQueued = false;
+            scheduleAutoPushAfterSave();
+          }
+        }
+      }
+
       function startAutoPullTimer() {
         if (autoPullTimerId) clearInterval(autoPullTimerId);
         autoPullTimerId = setInterval(() => {
@@ -4586,6 +4632,7 @@
           syncDefaultPdfDate();
           saveState();
           renderAll();
+          scheduleAutoPushAfterSave();
         });
 
         // Edit / Delete Ledger Entries (BankBook & CashBook)
