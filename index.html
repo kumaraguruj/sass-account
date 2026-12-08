@@ -4345,13 +4345,13 @@
        * push, and a save during a running push queues exactly one more.
        * Never pulls first: a pull here would replace the entry just saved.
        */
-      function scheduleAutoPushAfterSave() {
+      function scheduleAutoPushAfterSave(what = 'Entry saved') {
         if (!hasValidOAuthToken()) {
-          showToast('Entry saved on this device. Connect Google to save it to the sheet.', 4500);
+          showToast(`${what} on this device. Connect Google to update the sheet.`, 4500);
           return;
         }
         if (!hasPulledAfterSignIn) {
-          showToast('Entry saved on this device. Sheet not loaded yet: click Push Now once sync finishes.', 5000);
+          showToast(`${what} on this device. Sheet not loaded yet: click Push Now once sync finishes.`, 5000);
           return;
         }
         if (autoPushTimerId) clearTimeout(autoPushTimerId);
@@ -4545,6 +4545,7 @@
             saveState();
             renderAll();
             showToast('Book collection record deleted.');
+            scheduleAutoPushAfterSave('Deleted');
           }
         };
         on('dashResponsibleBody', 'click', handleBookColActionClick);
@@ -4650,6 +4651,7 @@
             saveState();
             renderAll();
             showToast('Entry deleted.');
+            scheduleAutoPushAfterSave('Deleted');
           }
         };
         ['bankTableBody', 'bankMobileList', 'cashTableBody', 'cashMobileList'].forEach(id => on(id, 'click', handleLedgerClick));
@@ -4808,6 +4810,7 @@
             saveState();
             renderAll();
             showToast('Cheque / NEFT record deleted.');
+            scheduleAutoPushAfterSave('Deleted');
           }
         };
         on('chequesTableBody', 'click', handleChequeClick);
