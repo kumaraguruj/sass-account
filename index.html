@@ -4686,8 +4686,14 @@
           // Header for the Cash Book category column (G), written once, only after
           // the data write succeeded. Not a block: blocks clear the rows below them.
           if (!cashHasCategoryHeader) {
-            await writeCashCategoryHeader();
-            cashHasCategoryHeader = true;
+            try {
+              await writeCashCategoryHeader();
+              cashHasCategoryHeader = true;
+            } catch (headerErr) {
+              // Data is already saved; a missing header only affects reading categories back.
+              console.warn('writeCashCategoryHeader:', headerErr);
+              showToast('Saved, but could not add the "Category" header to Cash Book column G. It will be retried on the next push.', 6000);
+            }
           }
 
           if (bookCollectionsPushed) {
