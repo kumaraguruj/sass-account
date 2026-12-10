@@ -7,6 +7,8 @@
   <!-- Tailwind CSS & Google Fonts -->
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" />
   <!-- Chart.js, jsPDF & Google Identity Services -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
@@ -180,7 +182,7 @@
   <div id="syncBanner" class="bg-amber-50/90 backdrop-blur-sm border-b border-amber-200/70 text-stone-800 text-xs sm:text-sm">
     <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3">
       <p id="syncBannerText" class="line-clamp-2 sm:truncate text-stone-800">
-        Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Live public sheet reading active; connect Google OAuth 2.0 for two-way writes &amp; 5-second auto-sync.
+        Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Live public sheet reading active; connect Google OAuth 2.0 for two-way writes &amp; 15-second auto-sync.
       </p>
       <div class="flex items-center gap-2 shrink-0">
         <button id="btnBannerSignIn" type="button" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-teal-700 text-white hover:bg-teal-800 shadow-sm transition cursor-pointer">
@@ -903,7 +905,7 @@
           <div>
             <h2 class="text-lg sm:text-xl font-bold text-slate-900">Google Sheets API v4 (OAuth 2.0) Two-Way Sync</h2>
             <p class="text-xs sm:text-sm text-slate-500">
-              Reads Bank Book, Cash Book, Cheques Issued, Street Collection &amp; Special Book Collection · Two-way writes &amp; 5-second auto-pull when signed in
+              Reads Bank Book, Cash Book, Cheques Issued, Street Collection &amp; Special Book Collection · Two-way writes &amp; 15-second auto-pull when signed in
             </p>
           </div>
           <span id="oauthConnectionState" class="self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold bg-stone-100 text-slate-700 shrink-0">
@@ -1408,7 +1410,7 @@
     </div>
   </div>
 
-  <div id="toastContainer" class="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 z-50 space-y-2 pointer-events-none"></div>
+  <div id="toastContainer" role="status" aria-live="polite" aria-atomic="false" class="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 z-50 space-y-2 pointer-events-none"></div>
 
   <script>
     (function () {
@@ -1566,6 +1568,19 @@
       let streetColLayout = { startRow: 2, numCols: 6, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: 4, colStreet: 5 };
       let specialColLayout = { startRow: 2, numCols: 4, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: -1, colStreet: -1 };
       let clearCacheArmed = false;
+      // Auto-pull cadence. One batchGet per pull keeps us far below the Sheets
+      // API per-user read quota (60 req/min) even with several tabs open.
+      const AUTO_PULL_INTERVAL_MS = 15000;
+      const AUTO_PULL_MAX_BACKOFF_MS = 5 * 60 * 1000;
+      let autoPullBackoffMs = 0;
+      let autoPullBlockedUntil = 0;
+      // Change detection: skip re-render when neither the sheet nor local state moved.
+      let localRevision = 0;
+      let lastPullSignature = { fingerprint: '', revision: -1 };
+      // Bumped whenever a pull replaces local state; invalidates pending Undo actions.
+      let syncGeneration = 0;
+      // Which optional Book Collection tabs exist in the sheet (learned on pull).
+      const bookTabsAvailable = { street: false, special: false };
       let pdfDateUserEdited = false;
       const resolvedTabNames = {
         bank: 'Bank Book',
@@ -1831,30 +1846,188 @@
       }
 
       function saveState() {
+        localRevision++;
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        } catch (_) { /* storage quota */ }
+        } catch (err) {
+          console.error('saveState:', err);
+          showToast('Could not save to this browser (storage full or blocked). Push to Google Sheet or export a CSV backup.', 6000);
+        }
       }
 
-      function showToast(msg, duration = 3200) {
+      function hasUnsavedChanges() {
+        return Boolean(state.hasDirtyLocalChanges || state.hasDirtyBookCollections);
+      }
+
+      /**
+       * Shows a transient toast. Pass `action` ({ label, onClick }) to render an
+       * inline button (e.g. Undo); the toast dismisses itself once it is used.
+       */
+      function showToast(msg, duration = 3200, action = null) {
         const container = document.getElementById('toastContainer');
         if (!container) return;
         const el = document.createElement('div');
-        el.className = 'pointer-events-auto bg-slate-900/95 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg border border-white/10 backdrop-blur-sm transition opacity-100';
-        el.textContent = msg;
-        container.appendChild(el);
-        setTimeout(() => {
+        el.className = 'pointer-events-auto flex items-center gap-3 bg-slate-900/95 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg border border-white/10 backdrop-blur-sm transition opacity-100';
+        const text = document.createElement('span');
+        text.className = 'flex-1';
+        text.textContent = msg;
+        el.appendChild(text);
+
+        let dismissed = false;
+        const dismiss = () => {
+          if (dismissed) return;
+          dismissed = true;
           el.classList.add('opacity-0');
           setTimeout(() => el.remove(), 250);
-        }, duration);
+        };
+
+        if (action && typeof action.onClick === 'function') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'shrink-0 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-amber-200 font-semibold cursor-pointer transition';
+          btn.textContent = action.label || 'Undo';
+          btn.addEventListener('click', () => {
+            dismiss();
+            action.onClick();
+          });
+          el.appendChild(btn);
+        }
+
+        container.appendChild(el);
+        setTimeout(dismiss, duration);
       }
 
+      /**
+       * Removes a record by id from one of the state collections and offers an
+       * Undo toast. Undo is refused if a pull has replaced local data since.
+       */
+      function removeRecordWithUndo(collectionKey, id, dirtyFlag, message) {
+        const list = state[collectionKey];
+        if (!Array.isArray(list)) return;
+        const idx = list.findIndex(x => x.id === id);
+        if (idx < 0) return;
+        const [removed] = list.splice(idx, 1);
+        const generationAtDelete = syncGeneration;
+        state[dirtyFlag] = true;
+        saveState();
+        renderAll();
+        scheduleAutoPushAfterSave('Deleted');
+        showToast(message, 7000, {
+          label: 'Undo',
+          onClick: () => {
+            if (syncGeneration !== generationAtDelete) {
+              showToast('Cannot undo: data was re-synced from Google Sheet since the delete.');
+              return;
+            }
+            const current = state[collectionKey];
+            if (!Array.isArray(current) || current.some(x => x.id === removed.id)) return;
+            current.splice(Math.min(idx, current.length), 0, removed);
+            state[dirtyFlag] = true;
+            saveState();
+            renderAll();
+            showToast('Restored.');
+            scheduleAutoPushAfterSave('Restored');
+          }
+        });
+      }
+
+      /**
+       * Manual "Sync" replaces local data with the sheet. If there are unsaved
+       * local edits, require an explicit confirmation instead of discarding them.
+       */
+      function requestManualSync() {
+        if (hasUnsavedChanges()) {
+          showToast('You have unsaved local changes. Pull would discard them — use Push Now to save first.', 8000, {
+            label: 'Discard & pull',
+            onClick: () => syncAllFromGoogleSheet(false)
+          });
+          return;
+        }
+        syncAllFromGoogleSheet(false);
+      }
+
+      const MODAL_IDS = ['entryModal', 'contraModal', 'chequeModal', 'bookCollectionModal'];
+      const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      const modalReturnFocus = new Map();
+
       function isAnyModalOpen() {
-        const ids = ['entryModal', 'contraModal', 'chequeModal', 'bookCollectionModal', 'confirmModal'];
-        return ids.some(id => {
+        return MODAL_IDS.concat('confirmModal').some(id => {
           const el = document.getElementById(id);
           return el && !el.classList.contains('hidden');
         });
+      }
+
+      function getOpenModal() {
+        for (const id of MODAL_IDS) {
+          const el = document.getElementById(id);
+          if (el && !el.classList.contains('hidden')) return el;
+        }
+        return null;
+      }
+
+      /** Adds dialog semantics to every modal once at startup. */
+      function setupModalA11y() {
+        MODAL_IDS.forEach(id => {
+          const overlay = document.getElementById(id);
+          if (!overlay) return;
+          const panel = overlay.firstElementChild || overlay;
+          panel.setAttribute('role', 'dialog');
+          panel.setAttribute('aria-modal', 'true');
+          const heading = panel.querySelector('h3');
+          if (heading) {
+            if (!heading.id) heading.id = `${id}Title`;
+            panel.setAttribute('aria-labelledby', heading.id);
+          }
+        });
+      }
+
+      /** Shows a modal, remembering the element to return focus to on close. */
+      function showModal(modal, focusEl = null) {
+        if (!modal) return;
+        if (modal.classList.contains('hidden')) {
+          modalReturnFocus.set(modal.id, document.activeElement);
+        }
+        modal.classList.remove('hidden');
+        document.body.classList.add('overflow-hidden');
+        setTimeout(() => {
+          const target = focusEl || modal.querySelector(FOCUSABLE_SELECTOR);
+          if (target && !modal.contains(document.activeElement)) target.focus();
+        }, 50);
+      }
+
+      function hideModal(modal) {
+        if (!modal) return;
+        modal.classList.add('hidden');
+        if (!isAnyModalOpen()) document.body.classList.remove('overflow-hidden');
+        const prev = modalReturnFocus.get(modal.id);
+        modalReturnFocus.delete(modal.id);
+        if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus();
+      }
+
+      /** Escape closes the open modal; Tab / Shift+Tab stay inside it. */
+      function handleModalKeydown(e) {
+        const modal = getOpenModal();
+        if (!modal) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          const closeBtn = modal.querySelector('[aria-label="Close modal"]');
+          if (closeBtn) closeBtn.click();
+          else hideModal(modal);
+          return;
+        }
+        if (e.key !== 'Tab') return;
+        const focusables = Array.from(modal.querySelectorAll(FOCUSABLE_SELECTOR))
+          .filter(el => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
 
       // =========================================================================
@@ -3065,7 +3238,15 @@
             ? 'px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-100'
             : 'px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-teal-200';
         }
-        if (pill) pill.textContent = connected ? 'Sync: Two-Way Live' : 'Sync: Public Read';
+        if (pill) {
+          const dirty = hasUnsavedChanges();
+          pill.textContent = dirty
+            ? (connected ? 'Unsaved changes · Push to save' : 'Unsaved local changes')
+            : (connected ? 'Sync: Two-Way Live' : 'Sync: Public Read');
+          pill.className = dirty
+            ? 'px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-100 font-semibold'
+            : 'px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-teal-100';
+        }
         if (connState) {
           connState.textContent = connected ? 'Connected (Two-Way Write Enabled)' : 'Disconnected (Public Read Only)';
           connState.className = connected
@@ -3076,8 +3257,8 @@
         if (btnBanner) btnBanner.textContent = connected ? 'Push Now' : 'Connect Google';
         if (bannerText) {
           bannerText.innerHTML = connected
-            ? 'Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Google OAuth 2.0 active (auto-pull every 5s · manual push via Push Now).'
-            : 'Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Live public sheet reading active; connect Google OAuth 2.0 for two-way writes &amp; 5-second auto-sync.';
+            ? 'Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Google OAuth 2.0 active (auto-pull every 15s · paused while tab is hidden · manual push via Push Now).'
+            : 'Connected to <strong class="font-semibold text-teal-950">Income &amp; Expenses - 2026</strong> — Live public sheet reading active; connect Google OAuth 2.0 for two-way writes &amp; 15-second auto-sync.';
         }
       }
 
@@ -3119,16 +3300,11 @@
         document.getElementById('entryCategory').value = entry ? (entry.category || '') : '';
         document.getElementById('entryRef').value = entry ? (entry.reference || '') : '';
         renderCategoryDatalist();
-        modal.classList.remove('hidden');
-        setTimeout(() => {
-          const amtEl = document.getElementById('entryAmount');
-          if (amtEl) amtEl.focus();
-        }, 50);
+        showModal(modal, document.getElementById('entryAmount'));
       }
 
       function closeEntryModal() {
-        const modal = document.getElementById('entryModal');
-        if (modal) modal.classList.add('hidden');
+        hideModal(document.getElementById('entryModal'));
       }
 
       function openContraModal() {
@@ -3137,12 +3313,11 @@
         document.getElementById('contraDate').value = todayIso();
         document.getElementById('contraAmount').value = '';
         document.getElementById('contraRef').value = '';
-        modal.classList.remove('hidden');
+        showModal(modal, document.getElementById('contraAmount'));
       }
 
       function closeContraModal() {
-        const modal = document.getElementById('contraModal');
-        if (modal) modal.classList.add('hidden');
+        hideModal(document.getElementById('contraModal'));
       }
 
       function setChequeModalType(type) {
@@ -3172,12 +3347,11 @@
         document.getElementById('chequePurpose').value = rec ? (rec.purpose || '') : '';
         document.getElementById('chequeStatus').value = rec ? (rec.status === 'Cleared' ? 'Cleared' : 'Pending') : 'Pending';
         document.getElementById('chequeClearedDate').value = rec ? normalizeDateStr(rec.clearedDate) : '';
-        modal.classList.remove('hidden');
+        showModal(modal, document.getElementById('chequeNo'));
       }
 
       function closeChequeModal() {
-        const modal = document.getElementById('chequeModal');
-        if (modal) modal.classList.add('hidden');
+        hideModal(document.getElementById('chequeModal'));
       }
 
       function setBookColModalStream(stream) {
@@ -3231,12 +3405,11 @@
           document.getElementById('bookColModalTitle').textContent = target ? 'Update Book Collection' : 'Add Book Collection';
           document.getElementById('btnSubmitBookCol').textContent = target ? 'Update Book' : 'Save Book';
         }
-        modal.classList.remove('hidden');
+        showModal(modal, document.getElementById('bookColLabel'));
       }
 
       function closeBookColModal() {
-        const modal = document.getElementById('bookCollectionModal');
-        if (modal) modal.classList.add('hidden');
+        hideModal(document.getElementById('bookCollectionModal'));
       }
 
       // =========================================================================
@@ -4168,16 +4341,58 @@
         const res = await fetch(url, {
           headers: { Authorization: `Bearer ${oauthToken}` }
         });
-        if (res.status === 401) {
-          oauthToken = '';
-          oauthTokenExpiry = 0;
-          hasPulledAfterSignIn = false;
-          updateOauthUi();
-          throw new Error('OAuth session expired. Please sign in again.');
-        }
-        if (!res.ok) throw new Error(`HTTP ${res.status} reading ${tabName}`);
+        if (res.status === 401) throw handleOAuthUnauthorized();
+        if (!res.ok) throw createHttpError(res.status, `HTTP ${res.status} reading ${tabName}`);
         const data = await res.json();
         return Array.isArray(data.values) ? data.values : [];
+      }
+
+      function createHttpError(status, message) {
+        const err = new Error(message);
+        err.status = status;
+        return err;
+      }
+
+      function handleOAuthUnauthorized() {
+        oauthToken = '';
+        oauthTokenExpiry = 0;
+        hasPulledAfterSignIn = false;
+        try { sessionStorage.removeItem(SESSION_TOKEN_KEY); } catch (_) {}
+        updateOauthUi();
+        return createHttpError(401, 'OAuth session expired. Please sign in again.');
+      }
+
+      /** A1 sheet reference with the tab name quoted (handles spaces and apostrophes). */
+      function quoteSheetName(tabName) {
+        return `'${String(tabName).replace(/'/g, "''")}'`;
+      }
+
+      /**
+       * Reads several tabs in ONE request (values:batchGet). Returns an array of
+       * PromiseSettledResult-like objects in the same order as `tabNames`, so the
+       * caller handles OAuth and public reads identically. A missing tab fails the
+       * whole batch with HTTP 400; in that case fall back to per-tab reads so the
+       * tabs that do exist still load.
+       */
+      async function fetchTabsBatch(sheetId, tabNames) {
+        if (!hasValidOAuthToken()) {
+          return Promise.allSettled(tabNames.map(t => fetchTabViaGviz(sheetId, t)));
+        }
+        const params = tabNames.map(t => `ranges=${encodeURIComponent(quoteSheetName(t))}`).join('&');
+        const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values:batchGet?${params}`;
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${oauthToken}` } });
+        if (res.status === 401) throw handleOAuthUnauthorized();
+        if (res.status === 429) throw createHttpError(429, 'Google Sheets read quota exceeded. Backing off.');
+        if (res.status === 400) {
+          return Promise.allSettled(tabNames.map(t => fetchTabViaOAuth(sheetId, t)));
+        }
+        if (!res.ok) throw createHttpError(res.status, `HTTP ${res.status} reading sheet`);
+        const data = await res.json();
+        const ranges = Array.isArray(data.valueRanges) ? data.valueRanges : [];
+        return tabNames.map((_, i) => ({
+          status: 'fulfilled',
+          value: ranges[i] && Array.isArray(ranges[i].values) ? ranges[i].values : []
+        }));
       }
 
       async function fetchTabViaGviz(sheetId, tabName) {
@@ -4209,13 +4424,36 @@
         let pulledAny = false;
 
         try {
-          const [bankRes, cashRes, chqRes, streetRes, specialRes] = await Promise.allSettled([
-            fetchTabRows(sheetId, resolvedTabNames.bank),
-            fetchTabRows(sheetId, resolvedTabNames.cash),
-            fetchTabRows(sheetId, resolvedTabNames.cheques),
-            fetchTabRows(sheetId, resolvedTabNames.streetCollection),
-            fetchTabRows(sheetId, resolvedTabNames.specialCollection)
+          const [bankRes, cashRes, chqRes, streetRes, specialRes] = await fetchTabsBatch(sheetId, [
+            resolvedTabNames.bank,
+            resolvedTabNames.cash,
+            resolvedTabNames.cheques,
+            resolvedTabNames.streetCollection,
+            resolvedTabNames.specialCollection
           ]);
+
+          const hasRows = r => r.status === 'fulfilled' && Array.isArray(r.value) && r.value.length > 0;
+          bookTabsAvailable.street = hasRows(streetRes);
+          bookTabsAvailable.special = hasRows(specialRes);
+
+          // Optional legacy combined tab, only when the split tabs are absent.
+          let combinedBookRows = null;
+          if (!bookTabsAvailable.street && !bookTabsAvailable.special) {
+            try {
+              combinedBookRows = await fetchTabRows(sheetId, resolvedTabNames.bookCollection);
+            } catch (_) { /* optional fallback tab */ }
+          }
+
+          // Skip parse + full re-render when nothing changed on either side.
+          const fingerprint = JSON.stringify([bankRes, cashRes, chqRes, streetRes, specialRes]
+            .map(r => (r.status === 'fulfilled' ? r.value : null))
+            .concat([combinedBookRows]));
+          if (silent && fingerprint === lastPullSignature.fingerprint && localRevision === lastPullSignature.revision) {
+            state.lastRefreshed = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+            const lr = document.getElementById('lastRefreshedLabel');
+            if (lr) lr.textContent = `Last synced: ${state.lastRefreshed}`;
+            return;
+          }
 
           let nextBankEntries = null;
           let nextCashEntries = null;
@@ -4247,14 +4485,14 @@
 
           let pulledBooks = [];
           let gotSeparateBookTabs = false;
-          if (streetRes.status === 'fulfilled' && Array.isArray(streetRes.value) && streetRes.value.length > 0) {
+          if (bookTabsAvailable.street) {
             const parsedSt = parseBookCollectionSingleTab(streetRes.value, 'Street Collection');
             streetColLayout = parsedSt.layout;
             pulledBooks = pulledBooks.concat(parsedSt.items);
             gotSeparateBookTabs = true;
             pulledAny = true;
           }
-          if (specialRes.status === 'fulfilled' && Array.isArray(specialRes.value) && specialRes.value.length > 0) {
+          if (bookTabsAvailable.special) {
             const parsedSp = parseBookCollectionSingleTab(specialRes.value, 'Special Book Collection');
             specialColLayout = parsedSp.layout;
             pulledBooks = pulledBooks.concat(parsedSp.items);
@@ -4262,14 +4500,9 @@
             pulledAny = true;
           }
 
-          if (!gotSeparateBookTabs) {
-            try {
-              const combinedRows = await fetchTabRows(sheetId, resolvedTabNames.bookCollection);
-              if (Array.isArray(combinedRows) && combinedRows.length > 1) {
-                pulledBooks = parseCombinedBookCollectionTab(combinedRows);
-                pulledAny = true;
-              }
-            } catch (_) { /* optional fallback tab */ }
+          if (!gotSeparateBookTabs && Array.isArray(combinedBookRows) && combinedBookRows.length > 1) {
+            pulledBooks = parseCombinedBookCollectionTab(combinedBookRows);
+            pulledAny = true;
           }
 
           if (pulledBooks.length > 0 || gotSeparateBookTabs) {
@@ -4281,15 +4514,23 @@
             state.hasDirtyLocalChanges = false;
             state.hasDirtyBookCollections = false;
             state.lastRefreshed = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+            syncGeneration++;
             syncDefaultPdfDate();
             saveState();
+            lastPullSignature = { fingerprint, revision: localRevision };
             renderAll();
             if (!silent) showToast('Synced latest data from Google Sheet.');
           } else if (!silent) {
             showToast('Could not read sheet tabs. Check sharing permissions or sign in with Google.');
           }
+          autoPullBackoffMs = 0;
+          autoPullBlockedUntil = 0;
         } catch (err) {
           console.error('syncAllFromGoogleSheet:', err);
+          if (err && err.status === 429) {
+            autoPullBackoffMs = Math.min(AUTO_PULL_MAX_BACKOFF_MS, autoPullBackoffMs ? autoPullBackoffMs * 2 : 30000);
+            autoPullBlockedUntil = Date.now() + autoPullBackoffMs;
+          }
           if (!silent) showToast(`Sync failed: ${err.message || 'Check network'}`);
         } finally {
           isSyncInProgress = false;
@@ -4297,31 +4538,52 @@
         }
       }
 
-      async function writeTabRange(sheetName, startRow, endCol, rows) {
+      /**
+       * Writes several tab blocks safely:
+       *   1. values:batchUpdate writes the new rows (nothing is cleared yet);
+       *   2. values:batchClear clears only the rows BELOW the new data
+       *      (open-ended range, so there is no 1,000-row ceiling).
+       * If step 1 fails the sheet is untouched; the old clear-then-write order
+       * could leave a tab empty when the write failed.
+       * @param {{sheetName: string, startRow: number, endCol: string, rows: Array<Array<string|number>>}[]} blocks
+       */
+      async function writeTabBlocks(blocks) {
         const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
-        const clearRange = `'${sheetName}'!A${startRow}:${endCol}1000`;
-        const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(clearRange)}:clear`;
-        const clearRes = await fetch(clearUrl, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${oauthToken}` }
-        });
-        if (!clearRes.ok) {
-          throw new Error(`Failed to clear ${sheetName} (HTTP ${clearRes.status})`);
-        }
-        if (!Array.isArray(rows) || rows.length === 0) return;
+        const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values`;
+        const headers = { Authorization: `Bearer ${oauthToken}`, 'Content-Type': 'application/json' };
 
-        const writeRange = `'${sheetName}'!A${startRow}:${endCol}${startRow + rows.length - 1}`;
-        const writeUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(writeRange)}?valueInputOption=USER_ENTERED`;
-        const writeRes = await fetch(writeUrl, {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${oauthToken}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ range: writeRange, majorDimension: 'ROWS', values: rows })
+        const data = blocks
+          .filter(b => Array.isArray(b.rows) && b.rows.length > 0)
+          .map(b => ({
+            range: `${quoteSheetName(b.sheetName)}!A${b.startRow}:${b.endCol}${b.startRow + b.rows.length - 1}`,
+            majorDimension: 'ROWS',
+            values: b.rows
+          }));
+
+        if (data.length > 0) {
+          const writeRes = await fetch(`${base}:batchUpdate`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data })
+          });
+          if (writeRes.status === 401) throw handleOAuthUnauthorized();
+          if (!writeRes.ok) {
+            throw createHttpError(writeRes.status, `Write failed (HTTP ${writeRes.status}); the sheet was not modified.`);
+          }
+        }
+
+        const ranges = blocks.map(b => {
+          const firstStaleRow = b.startRow + (Array.isArray(b.rows) ? b.rows.length : 0);
+          return `${quoteSheetName(b.sheetName)}!A${firstStaleRow}:${b.endCol}`;
         });
-        if (!writeRes.ok) {
-          throw new Error(`Failed to write ${sheetName} (HTTP ${writeRes.status})`);
+        const clearRes = await fetch(`${base}:batchClear`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ ranges })
+        });
+        if (clearRes.status === 401) throw handleOAuthUnauthorized();
+        if (!clearRes.ok) {
+          throw createHttpError(clearRes.status, `New rows saved, but clearing leftover rows failed (HTTP ${clearRes.status}). Push again to retry.`);
         }
       }
 
@@ -4394,32 +4656,60 @@
             : [c.issuedDate || '', c.chequeNumber || '', c.payee || '', c.purpose || '', toNum(c.amount), c.clearedDate || '', c.status || 'Pending', c.type || 'Cheque']
           );
 
-          await writeTabRange(resolvedTabNames.bank, bankDataStartRow, 'H', bankRows);
-          await writeTabRange(resolvedTabNames.cash, cashDataStartRow, 'G', cashRows);
-          if (!cashHasCategoryHeader) {
-            await writeCashCategoryHeader();
-            cashHasCategoryHeader = true;
-          }
-          await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
+          const blocks = [
+            { sheetName: resolvedTabNames.bank, startRow: bankDataStartRow, endCol: 'H', rows: bankRows },
+            { sheetName: resolvedTabNames.cash, startRow: cashDataStartRow, endCol: 'G', rows: cashRows },
+            { sheetName: resolvedTabNames.cheques, startRow: chequeDataStartRow, endCol: chequeSheetHasSNo ? 'I' : 'H', rows: chqRows }
+          ];
 
+          // Book collections go only to tabs that were seen on the last pull,
+          // so a missing tab cannot fail the whole batch.
+          let bookCollectionsPushed = !state.hasDirtyBookCollections;
           if (state.hasDirtyBookCollections || state.bookCollections.length > 0) {
             const stItems = state.bookCollections.filter(b => b.stream !== 'Special Book Collection');
             const spItems = state.bookCollections.filter(b => b.stream === 'Special Book Collection');
-            const stBuilt = buildBookCollectionSheetRows(stItems, streetColLayout);
-            const spBuilt = buildBookCollectionSheetRows(spItems, specialColLayout);
-            try { await writeTabRange(resolvedTabNames.streetCollection, streetColLayout.startRow, stBuilt.endColLetter, stBuilt.values); } catch (_) {}
-            try { await writeTabRange(resolvedTabNames.specialCollection, specialColLayout.startRow, spBuilt.endColLetter, spBuilt.values); } catch (_) {}
+            const needsStreet = stItems.length > 0 || bookTabsAvailable.street;
+            const needsSpecial = spItems.length > 0 || bookTabsAvailable.special;
+            if (bookTabsAvailable.street) {
+              const stBuilt = buildBookCollectionSheetRows(stItems, streetColLayout);
+              blocks.push({ sheetName: resolvedTabNames.streetCollection, startRow: streetColLayout.startRow, endCol: stBuilt.endColLetter, rows: stBuilt.values });
+            }
+            if (bookTabsAvailable.special) {
+              const spBuilt = buildBookCollectionSheetRows(spItems, specialColLayout);
+              blocks.push({ sheetName: resolvedTabNames.specialCollection, startRow: specialColLayout.startRow, endCol: spBuilt.endColLetter, rows: spBuilt.values });
+            }
+            bookCollectionsPushed = !state.hasDirtyBookCollections
+              || ((!needsStreet || bookTabsAvailable.street) && (!needsSpecial || bookTabsAvailable.special));
+          }
+
+          await writeTabBlocks(blocks);
+          // Header for the Cash Book category column (G), written once, only after
+          // the data write succeeded. Not a block: blocks clear the rows below them.
+          if (!cashHasCategoryHeader) {
+            try {
+              await writeCashCategoryHeader();
+              cashHasCategoryHeader = true;
+            } catch (headerErr) {
+              // Data is already saved; a missing header only affects reading categories back.
+              console.warn('writeCashCategoryHeader:', headerErr);
+              showToast('Saved, but could not add the "Category" header to Cash Book column G. It will be retried on the next push.', 6000);
+            }
+          }
+
+          if (bookCollectionsPushed) {
             state.hasDirtyBookCollections = false;
+          } else {
+            showToast(`Book collections not pushed: add "${resolvedTabNames.streetCollection}" / "${resolvedTabNames.specialCollection}" tabs to the sheet, then pull and push again.`, 8000);
           }
 
           state.hasDirtyLocalChanges = false;
           state.lastRefreshed = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
           saveState();
           renderAll();
-          showToast('Saved changes to Google Sheet.');
+          showToast(bookCollectionsPushed ? 'Saved changes to Google Sheet.' : 'Saved ledgers and cheques to Google Sheet.');
         } catch (err) {
           console.error('pushToGoogleSheet:', err);
-          showToast(`Push failed: ${err.message || 'Check permissions'}`);
+          showToast(`Push failed: ${err.message || 'Check permissions'} Local changes are kept.`, 7000);
         }
       }
 
@@ -4467,7 +4757,7 @@
 
       function deleteConsequenceText() {
         return hasValidOAuthToken()
-          ? 'It will also be removed from the Google Sheet. This cannot be undone.'
+          ? 'It will also be removed from the Google Sheet. You can undo for a few seconds afterwards.'
           : 'It will be removed on this device and from the Google Sheet the next time you push.';
       }
 
@@ -4537,12 +4827,23 @@
         }
       }
 
+      function canAutoPull() {
+        return hasValidOAuthToken()
+          && !isSyncInProgress
+          && !isAnyModalOpen()
+          && document.visibilityState === 'visible'
+          && Date.now() >= autoPullBlockedUntil;
+      }
+
       function startAutoPullTimer() {
         if (autoPullTimerId) clearInterval(autoPullTimerId);
         autoPullTimerId = setInterval(() => {
-          if (!hasValidOAuthToken() || isSyncInProgress || isAnyModalOpen()) return;
-          syncAllFromGoogleSheet(true);
-        }, 5000);
+          if (canAutoPull()) syncAllFromGoogleSheet(true);
+        }, AUTO_PULL_INTERVAL_MS);
+        // Catch up immediately when the user returns to the tab.
+        document.addEventListener('visibilitychange', () => {
+          if (canAutoPull()) syncAllFromGoogleSheet(true);
+        });
       }
 
       function syncDefaultPdfDate() {
@@ -4594,10 +4895,10 @@
         on('btnToggleBanner', 'click', toggleBanner);
         on('btnToggleBannerMobile', 'click', toggleBanner);
         on('btnDismissBanner', 'click', toggleBanner);
-        on('btnManualSync', 'click', () => syncAllFromGoogleSheet(false));
-        on('btnManualSyncMobile', 'click', () => syncAllFromGoogleSheet(false));
-        on('btnSyncBookCol', 'click', () => syncAllFromGoogleSheet(false));
-        on('btnSyncNowPanel', 'click', () => syncAllFromGoogleSheet(false));
+        on('btnManualSync', 'click', requestManualSync);
+        on('btnManualSyncMobile', 'click', requestManualSync);
+        on('btnSyncBookCol', 'click', requestManualSync);
+        on('btnSyncNowPanel', 'click', requestManualSync);
         on('btnPushNow', 'click', () => pushToGoogleSheet());
         on('btnGoogleSignIn', 'click', () => requestGoogleSignIn());
         on('btnGoogleSignOut', 'click', signOutGoogle);
@@ -4710,12 +5011,7 @@
               detail: `${rec.bookLabel || 'Book'} · ${rec.responsible || 'Unassigned'} · ${formatMoney(rec.amount)}`
             });
             if (!ok) return;
-            state.bookCollections = state.bookCollections.filter(b => b.id !== id);
-            state.hasDirtyBookCollections = true;
-            saveState();
-            renderAll();
-            showToast('Book collection record deleted.');
-            scheduleAutoPushAfterSave('Deleted');
+            removeRecordWithUndo('bookCollections', id, 'hasDirtyBookCollections', 'Book collection record deleted.');
           }
         };
         on('dashResponsibleBody', 'click', handleBookColActionClick);
@@ -4826,12 +5122,7 @@
               detail: `${formatDisplayDate(rec.date)} · ${rec.particular || '-'} · ${rec.type === 'INWARD' ? '+' : '-'}${formatMoney(rec.amount)}`
             });
             if (!ok) return;
-            state.entries = state.entries.filter(x => x.id !== id);
-            state.hasDirtyLocalChanges = true;
-            saveState();
-            renderAll();
-            showToast('Entry deleted.');
-            scheduleAutoPushAfterSave('Deleted');
+            removeRecordWithUndo('entries', id, 'hasDirtyLocalChanges', 'Entry deleted.');
           }
         };
         ['bankTableBody', 'bankMobileList', 'cashTableBody', 'cashMobileList'].forEach(id => on(id, 'click', handleLedgerClick));
@@ -4995,12 +5286,7 @@
               detail: `${rec.chequeNumber || '-'} · ${rec.payee || '-'} · ${formatMoney(rec.amount)}`
             });
             if (!ok) return;
-            state.cheques = state.cheques.filter(c => c.id !== id);
-            state.hasDirtyLocalChanges = true;
-            saveState();
-            renderAll();
-            showToast('Cheque / NEFT record deleted.');
-            scheduleAutoPushAfterSave('Deleted');
+            removeRecordWithUndo('cheques', id, 'hasDirtyLocalChanges', 'Cheque / NEFT record deleted.');
           }
         };
         on('chequesTableBody', 'click', handleChequeClick);
@@ -5155,6 +5441,8 @@
           btn.textContent = 'Clear Local Cache';
           try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
           state = createInitialSnapshot();
+          lastPullSignature = { fingerprint: '', revision: -1 };
+          syncGeneration++;
           saveState();
           renderAll();
           showToast('Local cache cleared. Click Sync to reload from Google Sheet.');
@@ -5170,6 +5458,8 @@
         try {
           restoreSessionToken();
           syncDefaultPdfDate();
+          setupModalA11y();
+          document.addEventListener('keydown', handleModalKeydown);
           bindEvents();
           switchTab(state.activeView || 'dashboard');
           startAutoPullTimer();
