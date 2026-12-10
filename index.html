@@ -1488,6 +1488,7 @@
           hasDirtyBookCollections: false,
           includeBankNeft: true,
           bookGroupMode: 'type_book_resp',
+          customCategories: [],
           entries: [],
           cheques: [],
           bookCollections: []
@@ -1598,6 +1599,46 @@
         return String(str ?? '').replace(/[&<>"']/g, ch => ({
           '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         }[ch]));
+      }
+
+      // =========================================================================
+      // SHARED CATEGORY LIST (BankBook + CashBook)
+      // =========================================================================
+      const DEFAULT_CATEGORIES = ['Seva & Offerings', 'Annadhanam', 'NEFT Transfer', 'Temple Maintenance', 'Contra Transfer', 'General'];
+
+      /** One list for both books: defaults, categories the user added, and every category in use. */
+      function getAllCategories() {
+        const byKey = new Map();
+        const add = c => {
+          const name = String(c || '').trim();
+          if (!name) return;
+          const key = name.toLowerCase();
+          if (!byKey.has(key)) byKey.set(key, name);
+        };
+        DEFAULT_CATEGORIES.forEach(add);
+        (Array.isArray(state.customCategories) ? state.customCategories : []).forEach(add);
+        state.entries.forEach(e => add(e.category));
+        return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      }
+
+      /**
+       * Returns the existing spelling of a category (case-insensitive match), or
+       * registers a new one so it is offered in both books from now on.
+       */
+      function resolveCategory(raw) {
+        const name = String(raw || '').trim().replace(/\s+/g, ' ');
+        if (!name) return 'General';
+        const existing = getAllCategories().find(c => c.toLowerCase() === name.toLowerCase());
+        if (existing) return existing;
+        if (!Array.isArray(state.customCategories)) state.customCategories = [];
+        state.customCategories.push(name);
+        return name;
+      }
+
+      function renderCategoryDatalist() {
+        const list = document.getElementById('categoryOptions');
+        if (!list) return;
+        list.innerHTML = getAllCategories().map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
       }
 
       function toNum(v) {
@@ -1789,6 +1830,7 @@
               if (!merged.sheetId) merged.sheetId = DEFAULT_SHEET_ID;
               if (!merged.oauthClientId) merged.oauthClientId = DEFAULT_CLIENT_ID;
               if (!merged.bookGroupMode) merged.bookGroupMode = 'type_book_resp';
+              if (!Array.isArray(merged.customCategories)) merged.customCategories = [];
               if (merged.entries.length === 0 && merged.cheques.length === 0 && merged.bookCollections.length === 0) {
                 merged.hasDirtyLocalChanges = false;
                 merged.hasDirtyBookCollections = false;
@@ -2871,7 +2913,7 @@
 
         if (catEl) {
           const prev = catEl.value || 'ALL';
-          const cats = Array.from(new Set(allRows.map(r => r.category).filter(Boolean))).sort();
+          const cats = getAllCategories();
           catEl.innerHTML = '<option value="ALL">All Categories</option>' +
             cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
           catEl.value = cats.includes(prev) ? prev : 'ALL';
@@ -3254,6 +3296,7 @@
         document.getElementById('entryParticular').value = entry ? (entry.particular || '') : '';
         document.getElementById('entryCategory').value = entry ? (entry.category || '') : '';
         document.getElementById('entryRef').value = entry ? (entry.reference || '') : '';
+        renderCategoryDatalist();
         showModal(modal, document.getElementById('entryAmount'));
       }
 
@@ -5000,7 +5043,7 @@
             date: normalizeDateStr(document.getElementById('entryDate').value) || todayIso(),
             amount: toNum(document.getElementById('entryAmount').value),
             particular: document.getElementById('entryParticular').value.trim(),
-            category: document.getElementById('entryCategory').value.trim() || 'General',
+            category: resolveCategory(document.getElementById('entryCategory').value),
             reference: document.getElementById('entryRef').value.trim()
           };
           if (id) {
@@ -5015,6 +5058,7 @@
             document.getElementById('entryParticular').value = '';
             document.getElementById('entryCategory').value = '';
             document.getElementById('entryRef').value = '';
+            renderCategoryDatalist();
             document.getElementById('entryAmount').focus();
             showToast('Entry saved. Add another or click Close.');
           }
@@ -5120,6 +5164,7 @@
           closeContraModal();
           renderAll();
           showToast('Contra transfer recorded in BankBook & CashBook.');
+          scheduleAutoPushAfterSave('Transfer recorded');
         });
 
         // Cheques & NEFT Modal & Filters
