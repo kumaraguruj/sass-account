@@ -1558,6 +1558,9 @@
       let chequeTypeFilter = 'ALL';
       let bankDataStartRow = 3;
       let cashDataStartRow = 2;
+      // Cash Book category lives in column G (after Balance). Header row is learned on pull.
+      let cashHeaderRow = 1;
+      let cashHasCategoryHeader = false;
       let chequeDataStartRow = 2;
       let chequeSheetHasSNo = true;
       let streetColLayout = { startRow: 2, numCols: 6, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: 4, colStreet: 5 };
@@ -3729,7 +3732,8 @@
           if (!part && !inw && !outw) continue;
 
           const dt = normalizeDateStr(r[iDate]);
-          const cat = iCat >= 0 ? (String(r[iCat] || '').trim() || (isBank ? 'Bank Transaction' : 'Cash Transaction')) : (inw > 0 ? 'Cash Receipt' : 'Cash Expense');
+          const cashDefaultCat = inw > 0 ? 'Cash Receipt' : 'Cash Expense';
+          const cat = iCat >= 0 ? (String(r[iCat] || '').trim() || (isBank ? 'Bank Transaction' : cashDefaultCat)) : cashDefaultCat;
           const ref = iRef >= 0 ? String(r[iRef] || '').trim() : (isBank ? '' : 'Cash');
 
           if (inw > 0) {
@@ -3759,7 +3763,11 @@
         }
 
         if (isBank) bankDataStartRow = dataStartRow;
-        else cashDataStartRow = dataStartRow;
+        else {
+          cashDataStartRow = dataStartRow;
+          cashHeaderRow = headerIdx + 1;
+          cashHasCategoryHeader = iCat >= 0;
+        }
 
         return { opening, entries, dataStartRow };
       }
@@ -4317,6 +4325,19 @@
         }
       }
 
+      /** Writes the "Category" header into column G of the Cash Book header row. */
+      async function writeCashCategoryHeader() {
+        const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
+        const range = `'${resolvedTabNames.cash}'!G${cashHeaderRow}`;
+        const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
+        const res = await fetch(url, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${oauthToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ range, majorDimension: 'ROWS', values: [['Category']] })
+        });
+        if (!res.ok) throw new Error(`Failed to write Cash Book Category header (HTTP ${res.status})`);
+      }
+
       function colIndexToLetter(idx) {
         let n = Math.max(0, idx) + 1;
         let out = '';
@@ -4365,7 +4386,8 @@
           ]);
           const cashRows = computeBookLedger('Cash').map((r, i) => [
             i + 1, r.date, r.particular,
-            r.type === 'INWARD' ? r.amount : '', r.type === 'OUTWARD' ? r.amount : '', r.balance
+            r.type === 'INWARD' ? r.amount : '', r.type === 'OUTWARD' ? r.amount : '', r.balance,
+            r.category || ''
           ]);
           const chqRows = state.cheques.map((c, i) => chequeSheetHasSNo
             ? [i + 1, c.issuedDate || '', c.chequeNumber || '', c.payee || '', c.purpose || '', toNum(c.amount), c.clearedDate || '', c.status || 'Pending', c.type || 'Cheque']
@@ -4373,7 +4395,11 @@
           );
 
           await writeTabRange(resolvedTabNames.bank, bankDataStartRow, 'H', bankRows);
-          await writeTabRange(resolvedTabNames.cash, cashDataStartRow, 'F', cashRows);
+          await writeTabRange(resolvedTabNames.cash, cashDataStartRow, 'G', cashRows);
+          if (!cashHasCategoryHeader) {
+            await writeCashCategoryHeader();
+            cashHasCategoryHeader = true;
+          }
           await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
 
           if (state.hasDirtyBookCollections || state.bookCollections.length > 0) {
