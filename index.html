@@ -7,6 +7,9 @@
   <!-- Tailwind CSS & Google Fonts -->
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" />
+  <meta name="theme-color" content="#0c2d2c" />
   <!-- Chart.js, jsPDF & Google Identity Services -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
@@ -74,6 +77,97 @@
       input, select, textarea {
         font-size: 16px !important;
       }
+    }
+
+    /* ---------- UI polish (presentation only) ---------- */
+    ::selection { background: rgba(13, 148, 136, 0.18); }
+
+    /* Visible keyboard focus everywhere, invisible for mouse clicks */
+    :focus { outline: none; }
+    :focus-visible {
+      outline: 2px solid #0d9488;
+      outline-offset: 2px;
+      border-radius: 10px;
+    }
+    header :focus-visible { outline-color: #fbbf24; }
+
+    /* Numbers line up in every table */
+    table td, table th { font-variant-numeric: tabular-nums; }
+
+    /* Quiet zebra striping + clearer row hover in data tables */
+    :where(main table tbody tr:nth-child(even)) { background-color: rgba(248, 247, 244, 0.65); }
+    :where(main table tbody tr:hover) { background-color: rgba(240, 253, 250, 0.9); }
+    :where(main table tbody tr) { transition: background-color 0.12s ease; }
+
+    /* Slim, tinted scrollbars on horizontally scrolling tables */
+    .overflow-x-auto { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+    .overflow-x-auto::-webkit-scrollbar { height: 8px; }
+    .overflow-x-auto::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; }
+    .overflow-x-auto::-webkit-scrollbar-track { background: transparent; }
+
+    /* Edit / Delete / status actions: pill buttons with a real tap target */
+    [data-entry-edit], [data-entry-del],
+    [data-chq-edit], [data-chq-del], [data-chq-toggle],
+    [data-bc-edit], [data-bc-del], [data-bc-edit-group] {
+      display: inline-flex;
+      align-items: center;
+      min-height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      text-decoration: none !important;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+    [data-entry-edit]:hover, [data-chq-edit]:hover, [data-bc-edit]:hover, [data-bc-edit-group]:hover, [data-chq-toggle]:hover {
+      background-color: #f0fdfa;
+    }
+    [data-entry-del]:hover, [data-chq-del]:hover, [data-bc-del]:hover {
+      background-color: #fff1f2;
+    }
+
+    /* Negative balances read as negative */
+    .is-negative { color: #be123c !important; }
+    .kpi-on-dark.is-negative { color: #fda4af !important; }
+
+    /* KPI cards lift slightly on hover */
+    #view-dashboard div:has(> p[id^="kpi"]:not([id$="Sub"])) {
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    @media (hover: hover) {
+      #view-dashboard div:has(> p[id^="kpi"]:not([id$="Sub"])):hover {
+        transform: translateY(-2px);
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 16px 32px -16px rgba(15, 61, 58, 0.22);
+      }
+    }
+
+    /* Toasts slide in */
+    #toastContainer > div { animation: toastIn 0.18s ease-out; }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+
+    /* Clean printouts of the active view (Ctrl/Cmd+P) */
+    @media print {
+      @page { margin: 12mm; }
+      html, body { background: #fff !important; background-image: none !important; }
+      header, #syncBanner, #toastContainer, .fixed, button, select, input[type="search"],
+      [id$="Pagination"], canvas { display: none !important; }
+      main { max-width: none !important; padding: 0 !important; }
+      .shadow-soft, .shadow-card, .shadow-sm, .shadow-lg, .shadow-2xl { box-shadow: none !important; }
+      .overflow-x-auto { overflow: visible !important; }
+      table { font-size: 11px; }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; }
+      .app-view.is-active { animation: none; }
     }
   </style>
 </head>
@@ -247,7 +341,7 @@
             <p class="text-[11px] font-semibold uppercase tracking-wider text-teal-200">Combined Balance</p>
             <span class="w-2.5 h-2.5 rounded-full bg-amber-400 ring-4 ring-amber-400/20"></span>
           </div>
-          <p id="kpiCombined" class="text-xl sm:text-2xl font-extrabold text-white mt-2 tabular-nums break-all">₹0</p>
+          <p id="kpiCombined" class="kpi-on-dark text-xl sm:text-2xl font-extrabold text-white mt-2 tabular-nums break-all">₹0</p>
           <p id="kpiCombinedSub" class="text-xs text-teal-200/90 mt-1.5 tabular-nums">Bank: ₹0 | Cash: ₹0</p>
         </div>
 
@@ -1408,7 +1502,7 @@
     </div>
   </div>
 
-  <div id="toastContainer" class="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 z-50 space-y-2 pointer-events-none"></div>
+  <div id="toastContainer" role="status" aria-live="polite" class="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 z-50 space-y-2 pointer-events-none"></div>
 
   <script>
     (function () {
@@ -2065,7 +2159,7 @@
               <td class="py-3 px-3 sm:px-4 text-right text-emerald-700 font-medium">${formatMoney(r.inward)}</td>
               <td class="py-3 px-3 sm:px-4 text-right text-rose-600 font-medium">${formatMoney(r.outward)}</td>
               <td class="py-3 px-3 sm:px-4 text-right font-semibold ${net >= 0 ? 'text-teal-800' : 'text-rose-700'}">${net >= 0 ? '+' : ''}${formatMoney(net)}</td>
-              <td class="py-3 px-3 sm:px-4 text-right font-bold text-slate-900">${formatMoney(cum)}</td>
+              <td class="py-3 px-3 sm:px-4 text-right font-bold ${cum < 0 ? 'text-rose-700' : 'text-slate-900'}">${formatMoney(cum)}</td>
             </tr>
           `;
         }).join('');
@@ -2671,6 +2765,11 @@
         setText('kpiPendingInstrumentsSub', `${t.pendingInst.length} Pending | Cleared: ${formatMoney(t.clearedAmt)}`);
         setText('kpiBookCollection', formatMoney(t.totalBookAmt));
         setText('kpiBookCollectionSub', `Street: ${formatMoney(t.streetAmt)} | Special: ${formatMoney(t.specialAmt)}`);
+        // Presentation only: tint negative balances.
+        [['kpiBank', t.bankBal], ['kpiCash', t.cashBal], ['kpiCombined', t.combinedBal]].forEach(([id, v]) => {
+          const el = document.getElementById(id);
+          if (el) el.classList.toggle('is-negative', v < 0);
+        });
 
         try { renderCharts(t); } catch (err) { console.error('renderCharts:', err); }
         try { renderMonthlyFlowTable(); } catch (err) { console.error('renderMonthlyFlowTable:', err); }
@@ -2801,7 +2900,7 @@
                   <td class="py-3 px-4 text-slate-500 font-mono text-xs">${escapeHtml(r.reference || '-')}</td>
                   <td class="py-3 px-4 text-right font-medium text-emerald-700">${r.type === 'INWARD' ? formatMoney(r.amount) : ''}</td>
                   <td class="py-3 px-4 text-right font-medium text-rose-600">${r.type === 'OUTWARD' ? formatMoney(r.amount) : ''}</td>
-                  <td class="py-3 px-4 text-right font-semibold text-slate-900">${formatMoney(r.balance)}</td>
+                  <td class="py-3 px-4 text-right font-semibold ${r.balance < 0 ? 'text-rose-700' : 'text-slate-900'}">${formatMoney(r.balance)}</td>
                   <td class="py-3 px-4 text-right whitespace-nowrap space-x-2.5">
                     <button type="button" data-entry-edit="${escapeHtml(r.id)}" class="text-xs font-semibold text-teal-700 hover:underline cursor-pointer">Edit</button>
                     <button type="button" data-entry-del="${escapeHtml(r.id)}" class="text-xs font-semibold text-rose-600 hover:underline cursor-pointer">Delete</button>
@@ -2842,7 +2941,7 @@
                       <p class="font-bold text-sm ${r.type === 'INWARD' ? 'text-emerald-700' : 'text-rose-600'}">
                         ${r.type === 'INWARD' ? '+' : '-'}${formatMoney(r.amount)}
                       </p>
-                      <p class="text-[11px] text-slate-500">Bal: ${formatMoney(r.balance)}</p>
+                      <p class="text-[11px] ${r.balance < 0 ? 'text-rose-600' : 'text-slate-500'}">Bal: ${formatMoney(r.balance)}</p>
                     </div>
                   </div>
                   <div class="flex justify-end gap-3 pt-1.5 border-t border-stone-100">
@@ -3039,6 +3138,8 @@
         });
         document.querySelectorAll('.nav-tab').forEach(btn => {
           const active = btn.dataset.nav === tabKey;
+          if (active) btn.setAttribute('aria-current', 'page');
+          else btn.removeAttribute('aria-current');
           btn.className = active
             ? 'nav-tab shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-white text-teal-950 shadow-sm cursor-pointer transition'
             : 'nav-tab shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium text-teal-100/90 hover:bg-white/10 cursor-pointer transition';
