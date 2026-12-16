@@ -1565,6 +1565,13 @@
       let chequeSheetHasSNo = true;
       let streetColLayout = { startRow: 2, numCols: 6, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: 4, colStreet: 5 };
       let specialColLayout = { startRow: 2, numCols: 4, colBook: 0, colDate: 1, colResp: 2, colAmt: 3, colRemarks: -1, colStreet: -1 };
+      // Book rows each book-collection tab held at the last successful read, and
+      // whether the user has since deleted books from it. A push never writes a
+      // stream down to zero rows unless the user did that (guards against a
+      // failed read wiping the tab).
+      const lastPulledBookCounts = { street: 0, special: 0 };
+      const bookStreamEditedByUser = { street: false, special: false };
+      const bookStreamKey = stream => (stream === 'Special Book Collection' ? 'special' : 'street');
       let clearCacheArmed = false;
       let pdfDateUserEdited = false;
       const resolvedTabNames = {
@@ -3328,6 +3335,8 @@
         state.entries = entries;
         state.cheques = cheques;
         state.bookCollections = bookCollections;
+        bookStreamEditedByUser.street = true;
+        bookStreamEditedByUser.special = true;
         state.hasDirtyLocalChanges = true;
         state.hasDirtyBookCollections = true;
         saveState();
@@ -4245,21 +4254,40 @@
             pulledAny = true;
           }
 
+          // Each stream is replaced only by its own successful read. If one tab
+          // fails (e.g. HTTP 429), its local rows are kept: dropping them would
+          // make the next push clear that tab in the sheet.
           let pulledBooks = [];
           let gotSeparateBookTabs = false;
+          let pulledStreet = null;
+          let pulledSpecial = null;
           if (streetRes.status === 'fulfilled' && Array.isArray(streetRes.value) && streetRes.value.length > 0) {
             const parsedSt = parseBookCollectionSingleTab(streetRes.value, 'Street Collection');
             streetColLayout = parsedSt.layout;
-            pulledBooks = pulledBooks.concat(parsedSt.items);
+            pulledStreet = parsedSt.items;
+            lastPulledBookCounts.street = parsedSt.items.length;
+            bookStreamEditedByUser.street = false;
             gotSeparateBookTabs = true;
             pulledAny = true;
+          } else if (streetRes.status === 'rejected') {
+            console.warn('Street Collection read failed; keeping local rows.', streetRes.reason);
           }
           if (specialRes.status === 'fulfilled' && Array.isArray(specialRes.value) && specialRes.value.length > 0) {
             const parsedSp = parseBookCollectionSingleTab(specialRes.value, 'Special Book Collection');
             specialColLayout = parsedSp.layout;
-            pulledBooks = pulledBooks.concat(parsedSp.items);
+            pulledSpecial = parsedSp.items;
+            lastPulledBookCounts.special = parsedSp.items.length;
+            bookStreamEditedByUser.special = false;
             gotSeparateBookTabs = true;
             pulledAny = true;
+          } else if (specialRes.status === 'rejected') {
+            console.warn('Special Book Collection read failed; keeping local rows.', specialRes.reason);
+          }
+          if (gotSeparateBookTabs) {
+            const localStreet = state.bookCollections.filter(b => b.stream !== 'Special Book Collection');
+            const localSpecial = state.bookCollections.filter(b => b.stream === 'Special Book Collection');
+            pulledBooks = (pulledStreet !== null ? pulledStreet : localStreet)
+              .concat(pulledSpecial !== null ? pulledSpecial : localSpecial);
           }
 
           if (!gotSeparateBookTabs) {
@@ -4402,13 +4430,34 @@
           }
           await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
 
+          const skipped = [];
           if (state.hasDirtyBookCollections || state.bookCollections.length > 0) {
             const stItems = state.bookCollections.filter(b => b.stream !== 'Special Book Collection');
             const spItems = state.bookCollections.filter(b => b.stream === 'Special Book Collection');
             const stBuilt = buildBookCollectionSheetRows(stItems, streetColLayout);
             const spBuilt = buildBookCollectionSheetRows(spItems, specialColLayout);
-            try { await writeTabRange(resolvedTabNames.streetCollection, streetColLayout.startRow, stBuilt.endColLetter, stBuilt.values); } catch (_) {}
-            try { await writeTabRange(resolvedTabNames.specialCollection, specialColLayout.startRow, spBuilt.endColLetter, spBuilt.values); } catch (_) {}
+            const wouldWipe = (items, key) => items.length === 0 && lastPulledBookCounts[key] > 0 && !bookStreamEditedByUser[key];
+            if (wouldWipe(stItems, 'street')) {
+              skipped.push(resolvedTabNames.streetCollection);
+            } else {
+              try {
+                await writeTabRange(resolvedTabNames.streetCollection, streetColLayout.startRow, stBuilt.endColLetter, stBuilt.values);
+                lastPulledBookCounts.street = stItems.length;
+                bookStreamEditedByUser.street = false;
+              } catch (err) { console.error('Street Collection push failed:', err); }
+            }
+            if (wouldWipe(spItems, 'special')) {
+              skipped.push(resolvedTabNames.specialCollection);
+            } else {
+              try {
+                await writeTabRange(resolvedTabNames.specialCollection, specialColLayout.startRow, spBuilt.endColLetter, spBuilt.values);
+                lastPulledBookCounts.special = spItems.length;
+                bookStreamEditedByUser.special = false;
+              } catch (err) { console.error('Special Book Collection push failed:', err); }
+            }
+            if (skipped.length) {
+              console.warn(`Skipped clearing ${skipped.join(' & ')}: no local rows, but the sheet had rows at last read.`);
+            }
             state.hasDirtyBookCollections = false;
           }
 
@@ -4416,7 +4465,9 @@
           state.lastRefreshed = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
           saveState();
           renderAll();
-          showToast('Saved changes to Google Sheet.');
+          showToast(skipped.length
+            ? `Saved. Kept ${skipped.join(' & ')} unchanged in the sheet: this device has no rows for it. Pull to reload.`
+            : 'Saved changes to Google Sheet.', skipped.length ? 6000 : 3200);
         } catch (err) {
           console.error('pushToGoogleSheet:', err);
           showToast(`Push failed: ${err.message || 'Check permissions'}`);
@@ -4711,6 +4762,7 @@
             });
             if (!ok) return;
             state.bookCollections = state.bookCollections.filter(b => b.id !== id);
+            bookStreamEditedByUser[bookStreamKey(rec.stream)] = true;
             state.hasDirtyBookCollections = true;
             saveState();
             renderAll();
