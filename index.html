@@ -1572,6 +1572,12 @@
       const lastPulledBookCounts = { street: 0, special: 0 };
       const bookStreamEditedByUser = { street: false, special: false };
       const bookStreamKey = stream => (stream === 'Special Book Collection' ? 'special' : 'street');
+      // Same guard for the BankBook, CashBook and Cheques tabs.
+      const lastPulledLedgerCounts = { bank: 0, cash: 0, cheques: 0 };
+      const ledgerEditedByUser = { bank: false, cash: false, cheques: false };
+      // Ledger tabs are written (and blank-padded) down to this sheet row.
+      const SHEET_WRITE_LAST_ROW = 1000;
+      let lastEmptyReadsKey = '';
       let clearCacheArmed = false;
       let pdfDateUserEdited = false;
       const resolvedTabNames = {
@@ -3337,6 +3343,9 @@
         state.bookCollections = bookCollections;
         bookStreamEditedByUser.street = true;
         bookStreamEditedByUser.special = true;
+        ledgerEditedByUser.bank = true;
+        ledgerEditedByUser.cash = true;
+        ledgerEditedByUser.cheques = true;
         state.hasDirtyLocalChanges = true;
         state.hasDirtyBookCollections = true;
         saveState();
@@ -4228,19 +4237,42 @@
 
           let nextBankEntries = null;
           let nextCashEntries = null;
+          const emptyReads = [];
+
+          // A read that comes back with no rows while this device has rows is
+          // treated as suspect (another device may be mid-write, or the tab was
+          // wiped): local rows are kept so they can be pushed back, never dropped.
+          const localBankCount = state.entries.filter(e => e.book !== 'Cash').length;
+          const localCashCount = state.entries.filter(e => e.book === 'Cash').length;
 
           if (bankRes.status === 'fulfilled' && Array.isArray(bankRes.value)) {
             const parsedBank = parseBookRows(bankRes.value, 'Bank');
             if (parsedBank.opening > 0) state.openingBank = parsedBank.opening;
-            nextBankEntries = parsedBank.entries;
+            if (parsedBank.entries.length === 0 && localBankCount > 0) {
+              emptyReads.push(resolvedTabNames.bank);
+            } else {
+              nextBankEntries = parsedBank.entries;
+              lastPulledLedgerCounts.bank = parsedBank.entries.length;
+              ledgerEditedByUser.bank = false;
+            }
             pulledAny = true;
+          } else if (bankRes.status === 'rejected') {
+            console.warn('Bank Book read failed; keeping local rows.', bankRes.reason);
           }
 
           if (cashRes.status === 'fulfilled' && Array.isArray(cashRes.value)) {
             const parsedCash = parseBookRows(cashRes.value, 'Cash');
             if (parsedCash.opening > 0) state.openingCash = parsedCash.opening;
-            nextCashEntries = parsedCash.entries;
+            if (parsedCash.entries.length === 0 && localCashCount > 0) {
+              emptyReads.push(resolvedTabNames.cash);
+            } else {
+              nextCashEntries = parsedCash.entries;
+              lastPulledLedgerCounts.cash = parsedCash.entries.length;
+              ledgerEditedByUser.cash = false;
+            }
             pulledAny = true;
+          } else if (cashRes.status === 'rejected') {
+            console.warn('Cash Book read failed; keeping local rows.', cashRes.reason);
           }
 
           if (nextBankEntries !== null || nextCashEntries !== null) {
@@ -4250,7 +4282,14 @@
           }
 
           if (chqRes.status === 'fulfilled' && Array.isArray(chqRes.value)) {
-            state.cheques = parseChequeRows(chqRes.value);
+            const parsedCheques = parseChequeRows(chqRes.value);
+            if (parsedCheques.length === 0 && state.cheques.length > 0) {
+              emptyReads.push(resolvedTabNames.cheques);
+            } else {
+              state.cheques = parsedCheques;
+              lastPulledLedgerCounts.cheques = parsedCheques.length;
+              ledgerEditedByUser.cheques = false;
+            }
             pulledAny = true;
           }
 
@@ -4312,7 +4351,15 @@
             syncDefaultPdfDate();
             saveState();
             renderAll();
-            if (!silent) showToast('Synced latest data from Google Sheet.');
+            const emptyKey = emptyReads.join(' & ');
+            const warnAgain = emptyKey !== lastEmptyReadsKey;
+            lastEmptyReadsKey = emptyKey;
+            if (emptyReads.length && (warnAgain || !silent)) {
+              console.warn(`${emptyKey} read back empty; kept this device's rows.`);
+              showToast(`${emptyReads.join(' & ')} looks empty in the sheet. Kept this device's rows: check the sheet, then Push Now to restore them.`, 8000);
+            } else if (!silent && !emptyReads.length) {
+              showToast('Synced latest data from Google Sheet.');
+            }
           } else if (!silent) {
             showToast('Could not read sheet tabs. Check sharing permissions or sign in with Google.');
           }
@@ -4325,20 +4372,22 @@
         }
       }
 
+      /**
+       * Writes rows to a tab starting at startRow and blanks every row below them
+       * down to SHEET_WRITE_LAST_ROW, in ONE request. The old clear-then-write
+       * left the tab empty between two requests: a failed write, or another
+       * device reading in that gap, wiped the tab.
+       */
       async function writeTabRange(sheetName, startRow, endCol, rows) {
         const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
-        const clearRange = `'${sheetName}'!A${startRow}:${endCol}1000`;
-        const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(clearRange)}:clear`;
-        const clearRes = await fetch(clearUrl, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${oauthToken}` }
-        });
-        if (!clearRes.ok) {
-          throw new Error(`Failed to clear ${sheetName} (HTTP ${clearRes.status})`);
-        }
-        if (!Array.isArray(rows) || rows.length === 0) return;
+        const data = Array.isArray(rows) ? rows : [];
+        const rangeWidth = String(endCol).toUpperCase().split('').reduce((n, ch) => n * 26 + (ch.charCodeAt(0) - 64), 0);
+        const width = Math.max(rangeWidth, data.reduce((w, r) => Math.max(w, r.length), 0));
+        const lastRow = Math.max(SHEET_WRITE_LAST_ROW, startRow + data.length - 1);
+        const values = data.map(r => r.concat(new Array(width - r.length).fill('')));
+        while (values.length < lastRow - startRow + 1) values.push(new Array(width).fill(''));
 
-        const writeRange = `'${sheetName}'!A${startRow}:${endCol}${startRow + rows.length - 1}`;
+        const writeRange = `'${sheetName}'!A${startRow}:${endCol}${lastRow}`;
         const writeUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(writeRange)}?valueInputOption=USER_ENTERED`;
         const writeRes = await fetch(writeUrl, {
           method: 'PUT',
@@ -4346,7 +4395,7 @@
             Authorization: `Bearer ${oauthToken}`,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify({ range: writeRange, majorDimension: 'ROWS', values: rows })
+          body: JSON.stringify({ range: writeRange, majorDimension: 'ROWS', values })
         });
         if (!writeRes.ok) {
           throw new Error(`Failed to write ${sheetName} (HTTP ${writeRes.status})`);
@@ -4422,15 +4471,28 @@
             : [c.issuedDate || '', c.chequeNumber || '', c.payee || '', c.purpose || '', toNum(c.amount), c.clearedDate || '', c.status || 'Pending', c.type || 'Cheque']
           );
 
-          await writeTabRange(resolvedTabNames.bank, bankDataStartRow, 'H', bankRows);
-          await writeTabRange(resolvedTabNames.cash, cashDataStartRow, 'G', cashRows);
+          // Never write a ledger tab down to zero rows unless the user deleted
+          // those rows on this device (or imported a backup).
+          const skipped = [];
+          const ledgerWouldWipe = (rows, key) => rows.length === 0 && lastPulledLedgerCounts[key] > 0 && !ledgerEditedByUser[key];
+          const writeLedger = async (key, tabName, startRow, endCol, rows) => {
+            if (ledgerWouldWipe(rows, key)) {
+              skipped.push(tabName);
+              return;
+            }
+            await writeTabRange(tabName, startRow, endCol, rows);
+            lastPulledLedgerCounts[key] = rows.length;
+            ledgerEditedByUser[key] = false;
+          };
+
+          await writeLedger('bank', resolvedTabNames.bank, bankDataStartRow, 'H', bankRows);
+          await writeLedger('cash', resolvedTabNames.cash, cashDataStartRow, 'G', cashRows);
           if (!cashHasCategoryHeader) {
             await writeCashCategoryHeader();
             cashHasCategoryHeader = true;
           }
-          await writeTabRange(resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
+          await writeLedger('cheques', resolvedTabNames.cheques, chequeDataStartRow, chequeSheetHasSNo ? 'I' : 'H', chqRows);
 
-          const skipped = [];
           if (state.hasDirtyBookCollections || state.bookCollections.length > 0) {
             const stItems = state.bookCollections.filter(b => b.stream !== 'Special Book Collection');
             const spItems = state.bookCollections.filter(b => b.stream === 'Special Book Collection');
@@ -4879,6 +4941,7 @@
             });
             if (!ok) return;
             state.entries = state.entries.filter(x => x.id !== id);
+            ledgerEditedByUser[rec.book === 'Cash' ? 'cash' : 'bank'] = true;
             state.hasDirtyLocalChanges = true;
             saveState();
             renderAll();
@@ -5048,6 +5111,7 @@
             });
             if (!ok) return;
             state.cheques = state.cheques.filter(c => c.id !== id);
+            ledgerEditedByUser.cheques = true;
             state.hasDirtyLocalChanges = true;
             saveState();
             renderAll();
