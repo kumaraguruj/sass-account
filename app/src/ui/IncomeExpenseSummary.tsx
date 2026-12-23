@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { formatDisplayDate, formatMonthLabel, plural, SHORT_MONTHS, sortedPeriods } from '../core/format';
-import { balanceSteps, computeIncomeExpense, type CategoryTotal, type IncomeExpense, type MonthTotal } from '../core/incomeExpense';
+import { computeIncomeExpense, type IncomeExpense, type MonthTotal } from '../core/incomeExpense';
+import { buildStatement } from '../core/statement';
 import type { AppState, Entry } from '../core/types';
 import { exportIncomeExpenseCsv } from './exports';
 import { CARD_FILTER, PeriodSelect, TableHead, useMoney, validOption } from './shared';
+import { StatementTable } from './StatementTable';
 
 const INCOME = 'bg-teal-600';
 const EXPENSE = 'bg-amber-600';
-const TOP_CATEGORIES = 8;
 const CELL = 'py-2 px-3';
 const DISCLOSURE = 'cursor-pointer text-xs sm:text-sm font-semibold text-teal-800 hover:text-teal-950 py-1.5';
 
@@ -19,7 +20,7 @@ function Totals({ summary: s, isAll }: { summary: IncomeExpense; isAll: boolean 
   const spent = s.income > 0 ? (s.expense / s.income) * 100 : null;
   return (
     <div>
-      <dl className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-4 tabular-nums">
+      <dl className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-4 max-w-3xl tabular-nums">
         <div className="col-span-2 lg:col-span-1 lg:order-last">
           <dt className="text-xs sm:text-sm text-slate-600">{isShort ? 'Shortfall' : 'Surplus'}</dt>
           <dd id="ieSurplus" className={`font-display text-3xl font-extrabold mt-0.5 ${isShort ? 'is-negative' : 'text-slate-900'}`}>{money(Math.abs(s.surplus))}</dd>
@@ -108,58 +109,39 @@ function MonthBars({ months, selected, onPick }: { months: MonthTotal[]; selecte
   );
 }
 
-function EntryList({ entries }: { entries: Entry[] }) {
-  const money = useMoney();
-  return (
-    <ul className="max-h-60 overflow-y-auto divide-y divide-stone-200/70 text-xs text-slate-600 tabular-nums">
-      {entries.map(e => (
-        <li key={e.id} className="flex items-baseline gap-3 py-1.5">
-          <span className="shrink-0 w-20 whitespace-nowrap">{formatDisplayDate(e.date)}</span>
-          <span className="flex-1 min-w-0 break-words text-slate-800">{e.particular || '-'}</span>
-          <span className="shrink-0">{e.book}</span>
-          <span className="shrink-0 font-medium text-slate-900">{money(e.amount)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
+const LARGEST = 4;
 
-function Categories({ id, title, color, rows, total, empty }: { id: string; title: string; color: string; rows: CategoryTotal[]; total: number; empty: string }) {
+/** The largest categories of each kind on one scale, so that a long bar always means more money. */
+function CategoryBars({ summary: s }: { summary: IncomeExpense }) {
   const money = useMoney();
-  const [isExpanded, setExpanded] = useState(false);
-  const max = Math.max(1, ...rows.map(r => r.amount));
-  // One row over the limit is shown instead of a button that takes the same space.
-  const canCollapse = rows.length > TOP_CATEGORIES + 1;
-  const shown = canCollapse && !isExpanded ? rows.slice(0, TOP_CATEGORIES) : rows;
+  const groups = [
+    { name: 'Income', color: INCOME, rows: s.incomeCategories, total: s.income },
+    { name: 'Expenses', color: EXPENSE, rows: s.expenseCategories, total: s.expense }
+  ];
+  const max = Math.max(1, ...groups.flatMap(g => g.rows.map(r => r.amount)));
   return (
     <div>
-      <h3 className="text-sm font-bold text-slate-900 mb-1">{title}</h3>
-      <div id={id} className="divide-y divide-stone-100">
-        {shown.map(r => (
-          <details key={r.category} className="group">
-            <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden py-2.5 rounded-lg hover:bg-stone-50">
-              <span className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="min-w-0 break-words text-slate-800">
-                  <svg aria-hidden="true" className="inline-block w-3 h-3 mr-1 -mt-0.5 text-slate-400 transition-transform group-open:rotate-90" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
-                  {r.category}
-                </span>
-                <span className="shrink-0 tabular-nums">
-                  <span className="font-semibold text-slate-900">{money(r.amount)}</span>
-                  <span className="inline-block w-12 text-right text-xs text-slate-500">{total > 0 ? ((r.amount / total) * 100).toFixed(1) : '0.0'}%</span>
-                </span>
-              </span>
-              <span className="block ml-4 mt-1.5 h-1.5"><span className={`block h-full rounded-r ${color}`} style={{ width: `${Math.max(0.5, (r.amount / max) * 100)}%` }} /></span>
-            </summary>
-            <div className="ml-4 mb-2 px-3 rounded-lg bg-stone-50"><EntryList entries={r.entries} /></div>
-          </details>
+      <h3 className="text-sm font-bold text-slate-900 mb-3">Largest categories</h3>
+      <div id="ieCategoryBars" className="space-y-4">
+        {groups.map(g => (
+          <div key={g.name}>
+            <p className="text-xs text-slate-600 flex items-center gap-1.5 mb-1.5"><Swatch color={g.color} />{g.name}</p>
+            <ul className="space-y-1.5">
+              {g.rows.slice(0, LARGEST).map(({ category, amount }) => (
+                <li key={category} className="grid grid-cols-[6.5rem_1fr] sm:grid-cols-[9rem_1fr] items-center gap-2 text-xs" title={`${category}: ${money(amount)}, ${((amount / g.total) * 100).toFixed(1)}% of ${g.name.toLowerCase()}`}>
+                  <span className="truncate text-slate-800">{category}</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    {/* The longest bar leaves 5rem for its amount. */}
+                    <span className={`h-4 rounded-r ${g.color}`} style={{ width: `calc((100% - 5rem) * ${Math.max(0, amount / max).toFixed(4)})`, minWidth: 2 }} />
+                    <span className="shrink-0 tabular-nums font-medium text-slate-900">{money(amount)}</span>
+                  </span>
+                </li>
+              ))}
+              {!g.rows.length && <li className="text-xs text-slate-500">None in this period.</li>}
+            </ul>
+          </div>
         ))}
-        {!rows.length && <p className="py-4 text-sm text-slate-500">{empty}</p>}
       </div>
-      {canCollapse && (
-        <button type="button" aria-expanded={isExpanded} aria-controls={id} className={DISCLOSURE} onClick={() => setExpanded(!isExpanded)}>
-          {isExpanded ? 'Show fewer' : `Show ${rows.length - TOP_CATEGORIES} more`}
-        </button>
-      )}
     </div>
   );
 }
@@ -196,52 +178,20 @@ function OneSidedTransfers({ entries }: { entries: Entry[] }) {
   );
 }
 
-function BalanceSteps({ state, summary: s, isAll }: { state: AppState; summary: IncomeExpense; isAll: boolean }) {
-  const money = useMoney();
-  const steps = balanceSteps(state, s);
-  const signed = (n: number) => `${n > 0 ? '+' : ''}${money(n)}`;
-  const lines: [string, string][] = isAll
-    ? [
-        ['Opening balance, bank and cash', money(steps.opening)],
-        [s.surplus < 0 ? 'Shortfall' : 'Surplus', signed(steps.surplus)],
-        [`Fixed deposits (${money(s.fdPlaced)} placed, ${money(s.fdReturned)} matured)`, signed(steps.fixedDeposits)],
-        ...(steps.transfers ? [['Transfers in only one book', signed(steps.transfers)] as [string, string]] : []),
-        ['Balance now, bank and cash', money(steps.closing)]
-      ]
-    : [
-        ['Put into fixed deposits', money(s.fdPlaced)],
-        ['Fixed deposits matured', money(s.fdReturned)]
-      ];
-  return (
-    <div>
-      <h3 className="text-sm font-bold text-slate-900">{isAll ? 'How this adds up to your balance' : 'Not counted in this month'}</h3>
-      <dl id="ieBalanceSteps" className="mt-1 text-xs sm:text-sm tabular-nums divide-y divide-stone-100">
-        {lines.map(([label, value], i) => (
-          <div key={label} className={`flex justify-between gap-4 py-2 ${isAll && i === lines.length - 1 ? 'font-bold text-slate-900' : 'text-slate-700'}`}>
-            <dt>{label}</dt><dd className="shrink-0">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="text-xs text-slate-500 mt-1 max-w-prose">
-        {s.transfers.length} {plural(s.transfers.length, 'entry that moves', 'entries that move')} money between bank and cash {plural(s.transfers.length, 'is', 'are')} not counted as income or expenses.
-      </p>
-    </div>
-  );
-}
-
 export function IncomeExpenseSummary({ state }: { state: AppState }) {
   const { entries } = state;
   const [pickedPeriod, setPeriod] = useState('ALL');
   const periods = useMemo(() => sortedPeriods(entries.map(e => e.date)), [entries]);
   const period = validOption(pickedPeriod, periods);
   const summary = useMemo(() => computeIncomeExpense(entries, period), [entries, period]);
+  const statement = useMemo(() => buildStatement(state, period), [state, period]);
   const isAll = period === 'ALL';
   return (
     <section id="incomeExpenseSummary" aria-labelledby="ieTitle" className="bg-white rounded-2xl border border-stone-200/80 shadow-soft p-4 sm:p-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
           <h2 id="ieTitle" className="text-lg sm:text-xl font-bold text-slate-900">Income and expenses</h2>
-          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">Bank and cash together. Transfers between the two and fixed deposits are not counted.</p>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">Bank and cash together. Transfers between the two and fixed deposits are not income or expenses.</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <PeriodSelect id="iePeriod" aria-label="Period for income and expenses" className={`min-h-[40px] flex-1 px-3 py-1.5 text-sm font-medium text-slate-700 ${CARD_FILTER}`} periods={periods} allLabel="All months" value={period} onPick={setPeriod} />
@@ -250,18 +200,13 @@ export function IncomeExpenseSummary({ state }: { state: AppState }) {
       </div>
       {entries.length ? (
         <>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-10">
-            <div className="space-y-5">
-              <Totals summary={summary} isAll={isAll} />
-              <BalanceSteps state={state} summary={summary} isAll={isAll} />
-            </div>
+          <Totals summary={summary} isAll={isAll} />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-10 pt-5 border-t border-stone-200/80">
             <MonthBars months={summary.months} selected={period} onPick={setPeriod} />
+            <CategoryBars summary={summary} />
           </div>
           <OneSidedTransfers entries={summary.oneSided} />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-10 pt-5 border-t border-stone-200/80">
-            <Categories id="ieIncomeCategories" title="Where income came from" color={INCOME} rows={summary.incomeCategories} total={summary.income} empty="No income in this period." />
-            <Categories id="ieExpenseCategories" title="Where money was spent" color={EXPENSE} rows={summary.expenseCategories} total={summary.expense} empty="No expenses in this period." />
-          </div>
+          <StatementTable statement={statement} />
         </>
       ) : <p className="py-8 text-center text-sm text-slate-500">Add an entry, or connect your sheet, to see income and expenses here.</p>}
     </section>

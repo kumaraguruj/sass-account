@@ -1,4 +1,4 @@
-import type { AppState, Book, Entry } from './types';
+import type { Book, Entry } from './types';
 import { comparePeriods, getEntryPeriod, normalizeDateStr, toNum } from './format';
 
 // What the Sangam earned and spent. The ledgers also hold money that only
@@ -41,30 +41,31 @@ function daysApart(a: Entry, b: Entry): number {
 }
 
 /**
- * Transfers written in only one book. Each should have a row of the same
- * amount, in the opposite direction, in the other book within a few days.
+ * Finds the two halves of each transfer: rows of the same amount, in opposite
+ * directions, in each book within a few days. `oneSided` rows have no other half.
  */
-export function findOneSidedTransfers(entries: Entry[]): Entry[] {
+export function pairTransfers(entries: Entry[]): { pairs: { bank: Entry; cash: Entry }[]; oneSided: Entry[] } {
   const transfers = entries.filter(e => classifyEntry(e) === 'transfer' && toNum(e.amount) !== 0);
-  const pairs = transfers.filter(e => bookOf(e) === 'Bank').flatMap(bank => transfers
+  const candidates = transfers.filter(e => bookOf(e) === 'Bank').flatMap(bank => transfers
     .filter(cash => bookOf(cash) === 'Cash' && cash.type !== bank.type && toNum(cash.amount) === toNum(bank.amount))
     .map(cash => ({ bank, cash, days: daysApart(bank, cash) }))
     .filter(p => p.days <= MAX_DAYS_APART));
   const matched = new Set<Entry>();
-  for (const { bank, cash } of pairs.sort((a, b) => a.days - b.days)) {
+  const pairs: { bank: Entry; cash: Entry }[] = [];
+  for (const { bank, cash } of candidates.sort((a, b) => a.days - b.days)) {
     if (matched.has(bank) || matched.has(cash)) continue;
     matched.add(bank).add(cash);
+    pairs.push({ bank, cash });
   }
-  return transfers.filter(e => !matched.has(e));
+  return { pairs, oneSided: transfers.filter(e => !matched.has(e)) };
 }
 
 export interface CategoryTotal { category: string; amount: number; entries: Entry[] }
 export interface MonthTotal { period: string; income: number; expense: number; surplus: number }
 
 /** Drops the stray fractions that adding decimals leaves behind. */
-const toPaise = (n: number) => Math.round(n * 100) / 100;
-const sum = (entries: Entry[]) => toPaise(entries.reduce((s, e) => s + toNum(e.amount), 0));
-const signedSum = (entries: Entry[]) => toPaise(entries.reduce((s, e) => s + (e.type === 'INWARD' ? 1 : -1) * toNum(e.amount), 0));
+export const toPaise = (n: number) => Math.round(n * 100) / 100;
+export const sumEntries = (entries: Entry[]) => toPaise(entries.reduce((s, e) => s + toNum(e.amount), 0));
 
 const nextMonth = (period: string): string => {
   const [year = 0, month = 0] = period.split('-').map(Number);
@@ -95,7 +96,7 @@ function byCategory(entries: Entry[]): CategoryTotal[] {
     if (group) group.entries.push(e);
     else groups.set(key, { category, entries: [e] });
   }
-  return Array.from(groups.values(), g => ({ ...g, amount: sum(g.entries) }))
+  return Array.from(groups.values(), g => ({ ...g, amount: sumEntries(g.entries) }))
     .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
 }
 
@@ -114,28 +115,18 @@ export function computeIncomeExpense(allEntries: Entry[], period = 'ALL') {
     month.surplus = toPaise(month.income - month.expense);
     months.set(key, month);
   }
-  const income = sum(byKind.income);
-  const expense = sum(byKind.expense);
+  const income = sumEntries(byKind.income);
+  const expense = sumEntries(byKind.expense);
   // Matched over all months, since the two halves can fall either side of a month end.
-  const oneSided = findOneSidedTransfers(allEntries).filter(inPeriod);
+  const oneSided = pairTransfers(allEntries).oneSided.filter(inPeriod);
   return {
     income, expense, surplus: toPaise(income - expense),
     incomeCategories: byCategory(byKind.income),
     expenseCategories: byCategory(byKind.expense),
     months: fillMonths(Array.from(months.values())),
     transfers: byKind.transfer,
-    /** What the transfers did to the combined balance. Zero when every one is in both books. */
-    transferNet: signedSum(byKind.transfer),
-    oneSided,
-    fdPlaced: sum(byKind.fixedDeposit.filter(e => e.type === 'OUTWARD')),
-    fdReturned: sum(byKind.fixedDeposit.filter(e => e.type === 'INWARD'))
+    fixedDeposits: byKind.fixedDeposit,
+    oneSided
   };
 }
 export type IncomeExpense = ReturnType<typeof computeIncomeExpense>;
-
-/** Opening balance to closing balance, one step per line. The steps always add up. */
-export function balanceSteps(state: Pick<AppState, 'openingBank' | 'openingCash'>, s: IncomeExpense) {
-  const opening = toNum(state.openingBank) + toNum(state.openingCash);
-  const fixedDeposits = s.fdReturned - s.fdPlaced;
-  return { opening, surplus: s.surplus, fixedDeposits, transfers: s.transferNet, closing: toPaise(opening + s.surplus + fixedDeposits + s.transferNet) };
-}
