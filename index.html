@@ -1718,7 +1718,7 @@
       const SHEET_WRITE_LAST_ROW = 1000;
       // Bump on every release: open tabs compare it with the live page and
       // reload, so no device keeps running an old sync engine for days.
-      const APP_VERSION = '2026-12-23.4';
+      const APP_VERSION = '2026-12-23.5';
       let lastEmptyReadsKey = '';
       let isWritingToSheet = false;
       let clearCacheArmed = false;
@@ -2084,8 +2084,9 @@
           .sort((a, b) => {
             const da = normalizeDateStr(a.date) || '9999-99-99';
             const db = normalizeDateStr(b.date) || '9999-99-99';
-            if (da !== db) return da.localeCompare(db);
-            return String(a.id || '').localeCompare(String(b.id || ''));
+            // Same day: keep the sheet's row order (the sort is stable). Ids say
+            // nothing about order.
+            return da.localeCompare(db);
           });
         let running = opening;
         return filtered.map(e => {

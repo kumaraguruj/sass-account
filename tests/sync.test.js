@@ -224,3 +224,15 @@ scenario('an edit is kept when another device changed the row meanwhile', async 
   await sleep(AUTO_PUSH);
   once(w, { 'Cash Book': ['Courier||260'] });
 });
+
+scenario('same-day entries keep sheet order and new ones go last', async w => {
+  const a = await w.device();
+  const day = i => ({ id: '', date: '2026-12-19', book: 'Cash', type: 'OUTWARD', particular: `Item ${String(i).padStart(2, '0')}`, category: 'Misc', reference: '', amount: 1 });
+  for (let i = 0; i < 45; i++) a.state.entries.push({ ...day(i), id: `x${i}` });
+  a.state.hasDirtyLocalChanges = true; await a.push();
+  const b = await w.device(); // reads the rows fresh
+  b.state.entries.push({ ...day(99), id: 'e_1' });
+  b.state.hasDirtyLocalChanges = true; await b.push();
+  const items = w.sheet['Cash Book'].map(r => r[2]).filter(p => /^Item/.test(p));
+  assert.deepEqual(items, [...Array(45).keys(), 99].map(i => `Item ${String(i).padStart(2, '0')}`));
+});
