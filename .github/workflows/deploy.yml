@@ -1,6 +1,7 @@
-# Publishes the original app at /sass-account/ and the React preview at
-# /sass-account/next/. Does nothing until Settings > Pages > Source is set to
-# "GitHub Actions"; before that, GitHub keeps publishing the branch as usual.
+# Publishes the site that scripts/assemble-site.js puts together: the app at
+# /sass-account/, the original app at /sass-account/classic/ as a way back, and
+# the read-only preview at /sass-account/next/. Needs Settings > Pages > Source
+# to be "GitHub Actions".
 name: Deploy
 on:
   push:
@@ -26,7 +27,7 @@ jobs:
           type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
           echo "Pages source: $type"
           if [ "$type" = workflow ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else echo "::notice::Set Settings > Pages > Source to GitHub Actions to publish the preview."; fi
+          else echo "::notice::Set Settings > Pages > Source to GitHub Actions to publish the site."; fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -34,12 +35,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # npm test has just built and checked _site; build it again only so that
+      # this step does not depend on what the tests leave behind.
       - run: npm run build
-      - name: Put the site together
-        run: |
-          mkdir -p _site/next
-          cp index.html _site/
-          cp -r app/dist/. _site/next/
       - if: steps.source.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:

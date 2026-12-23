@@ -25,6 +25,8 @@ export function startBackgroundSync(): void {
   else void pull(true);
   setInterval(() => { if (isSignedIn() && !isAnyModalOpen()) void pull(true); }, PULL_EVERY_MS);
   setInterval(() => { void checkForNewVersion(); }, CHECK_VERSION_EVERY_MS);
+  // A tab opened before a release asks for a chart or PDF file that is no longer published.
+  window.addEventListener('vite:preloadError', () => { void checkForNewVersion(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void checkForNewVersion();
   });
