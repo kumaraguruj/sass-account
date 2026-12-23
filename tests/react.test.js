@@ -81,6 +81,27 @@ test('the React app takes over a device with unsaved changes without duplicating
   for (const x of ['Opening Balance', 'Tea', 'Courier', 'Unsaved']) assert.equal(w.count('Cash Book', x), 1, x);
 }));
 
+test('going back to the original app keeps entries, saved or not, made in the React app', () => inWorld({}, async w => {
+  const next = await w.device({ page: react });
+  next.addCash('Saved in new'); await next.push();
+  next.addCash('Unsaved in new');
+  const old = await w.device({ page: legacy, saved: JSON.stringify(next.state) });
+  assert.equal(old.state.hasDirtyLocalChanges, true);
+  assert.equal(await old.push(), 'ok');
+  for (const x of ['Opening Balance', 'Tea', 'Courier', 'Saved in new', 'Unsaved in new']) assert.equal(w.count('Cash Book', x), 1, x);
+}));
+
+for (const [from, to, way] of [[legacy, react, 'to the React app'], [react, legacy, 'back to the original app']]) {
+  test(`a delete, not yet saved, moves over ${way}`, () => inWorld({}, async w => {
+    const a = await w.device({ page: from });
+    a.deleteCash('Tea');
+    const b = await w.device({ page: to, saved: JSON.stringify(a.state) });
+    assert.equal(await b.push(), 'ok');
+    assert.equal(w.count('Cash Book', 'Tea'), 0);
+    assert.equal(w.count('Cash Book', 'Courier'), 1);
+  }));
+}
+
 test('the preview reads the live sheet but never writes to it', () => inWorld({}, async w => {
   const d = await w.device({ page: preview, tokenKey: 'next_sass_oauth_token_2026_v1' });
   assert.ok(d.cash().length > 0, 'it reads');

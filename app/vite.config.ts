@@ -45,7 +45,7 @@ export default defineConfig(({ mode, command }) => {
     plugins: [react(), ...(isTest ? [inlineForJsdom()] : [])],
     css: { postcss: { plugins: [tailwindcss({ config: here('./tailwind.config.ts') }), autoprefixer()] } },
     build: {
-      outDir: isTest ? 'dist-test' : 'dist',
+      outDir: isTest ? 'dist-test' : `dist/${mode}`,
       emptyOutDir: true,
       ...(isTest ? { modulePreload: false, rolldownOptions: { output: { format: 'iife' as const, codeSplitting: false } } } : {})
     }

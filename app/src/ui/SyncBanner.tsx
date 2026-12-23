@@ -10,7 +10,7 @@ import { booksYear } from './exports';
 function PreviewNotice() {
   return (
     <p id="previewNotice" className="bg-indigo-700 text-white text-xs sm:text-sm text-center px-3 py-2">
-      <strong>Preview of the new version.</strong> It reads the live sheet but never writes to it, and keeps its own data on this device.
+      <strong>Practice version.</strong> It reads the live sheet but never writes to it, and keeps its own data on this device.
       To try saving, set the ID of a copy of the sheet under Import / Export CSV.
     </p>
   );
