@@ -8,6 +8,7 @@ import { Charts } from './Charts';
 import { CollectionsPanel } from './CollectionsPanel';
 import { defaultPdfDate, downloadPdf } from './downloadPdf';
 import { exportCategoryCsv } from './exports';
+import { IncomeExpenseSummary } from './IncomeExpenseSummary';
 import { CARD_FILTER, EmptyCards, EmptyRow, PeriodSelect, statusBadge, TableHead, typeBadge, useMoney, validOption } from './shared';
 
 const CARD = 'bg-white rounded-2xl border border-stone-200/80 shadow-soft';
@@ -84,7 +85,7 @@ function MonthlyFlow({ entries }: { entries: AppState['entries'] }) {
       <div className="px-4 sm:px-5 py-4 border-b border-stone-200/80 bg-gradient-to-r from-stone-50/90 to-teal-50/40 flex items-center justify-between gap-2">
         <div>
           <h2 className="text-base sm:text-lg font-bold text-slate-900">Monthly Cash Flow</h2>
-          <p className="text-xs text-slate-500">Period-wise receipts vs. payments across BankBook &amp; CashBook</p>
+          <p className="text-xs text-slate-500">Every receipt and payment in BankBook &amp; CashBook, including transfers and fixed deposits</p>
         </div>
         <span id="dashMonthlyPeriodCount" className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200/70 shrink-0 tabular-nums">{flow.rows.length} {plural(flow.rows.length, 'Period', 'Periods')}</span>
       </div>
@@ -146,7 +147,7 @@ function CategoryReport({ entries }: { entries: AppState['entries'] }) {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900">Category-wise Report</h2>
-            <p className="text-xs text-slate-500">Receipts, payments, net balance &amp; expense share grouped by category</p>
+            <p className="text-xs text-slate-500">Every entry grouped by category, including transfers and fixed deposits</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <span id="dashCatReportCount" className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-900 border border-amber-200/70 tabular-nums">{rows.length} {plural(rows.length, 'Category', 'Categories')}</span>
@@ -311,6 +312,7 @@ export function Dashboard() {
     <section id="view-dashboard" className={`app-view space-y-6${state.activeView === 'dashboard' ? ' is-active' : ''}`}>
       <PdfBar state={state} />
       <Kpis totals={totals} />
+      <IncomeExpenseSummary state={state} />
       <Charts entries={state.entries} totals={totals} />
       <MonthlyFlow entries={state.entries} />
       <CategoryReport entries={state.entries} />

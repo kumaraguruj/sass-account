@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type CellHookData } from 'jspdf-autotable/es';
 import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, toNum } from '../core/format';
+import { computeIncomeExpense } from '../core/incomeExpense';
 import { compareBookNumbersNatural, STREET } from '../core/records';
 import { computeCategoryReport, computeMonthlyFlow, computeTotals } from '../core/totals';
 import type { AppState } from '../core/types';
@@ -109,16 +110,43 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   });
   y = tableEnd(doc) + 7;
 
-  // 2. Dashboard Visual Analytics
+  // 2. Income & Expenses. Transfers and fixed deposits are not counted.
+  addSectionTitle('2. Income & Expenses');
+  const ie = computeIncomeExpense(t.entries);
+  const ieBody = [
+    ...ie.incomeCategories.map(c => ['Income', c.category, String(c.entries.length), money(c.amount)]),
+    ['Income', 'Total income', '', money(ie.income)],
+    ...ie.expenseCategories.map(c => ['Expense', c.category, String(c.entries.length), money(c.amount)]),
+    ['Expense', 'Total expenses', '', money(ie.expense)],
+    [ie.surplus < 0 ? 'Shortfall' : 'Surplus', 'Transfers and fixed deposits are not counted', '', money(ie.surplus)]
+  ];
+  const totalRows = new Set([ie.incomeCategories.length, ieBody.length - 2, ieBody.length - 1]);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: margin, right: margin },
+    head: [['Type', 'Category', 'Entries', 'Amount']],
+    body: ieBody,
+    styles: { fontSize: 7.6, cellPadding: 1.8 },
+    headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+    columnStyles: { 2: { halign: 'center' }, 3: { halign: 'right' } },
+    didParseCell: data => {
+      if (data.section !== 'body' || !totalRows.has(data.row.index)) return;
+      data.cell.styles.fontStyle = 'bold';
+      data.cell.styles.fillColor = [241, 245, 249];
+    }
+  });
+  y = tableEnd(doc) + 7;
+
+  // 3. Dashboard Visual Analytics
   const { category: catImg, balances: liqImg } = charts;
   if (catImg || liqImg) {
     if (y > pageH - 65) { doc.addPage(); y = 16; }
-    addSectionTitle('2. Dashboard Visual Analytics');
+    addSectionTitle('3. Dashboard Visual Analytics');
     const imgW = (pageW - margin * 2 - 4) / 2;
     const imgH = 44;
     if (catImg) {
       doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(71, 85, 105);
-      doc.text('Expense Breakdown by Category', margin, y + 2);
+      doc.text('Payments by Category (incl. transfers)', margin, y + 2);
       doc.addImage(catImg, 'PNG', margin, y + 4, imgW, imgH);
     }
     if (liqImg) {
@@ -129,8 +157,8 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     y += imgH + 10;
   }
 
-  // 3. Monthly Cash Flow Summary
-  addSectionTitle('3. Monthly Cash Flow Summary');
+  // 4. Monthly Cash Flow Summary
+  addSectionTitle('4. Monthly Cash Flow Summary');
   const flow = computeMonthlyFlow(t.entries);
   const mRows = flow.rows;
   const mBody = mRows.length
@@ -151,8 +179,8 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   });
   y = tableEnd(doc) + 7;
 
-  // 4. Category-wise Report
-  addSectionTitle('4. Category-wise Report');
+  // 5. Category-wise Report
+  addSectionTitle('5. Category-wise Report');
   const report = computeCategoryReport(t.entries);
   const cRows = report.rows;
   const share = (part: number, whole: number) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : '0.0%');
@@ -174,8 +202,8 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   });
   y = tableEnd(doc) + 7;
 
-  // 5. Book Collection Summary & Grouped Breakdown
-  addSectionTitle('5. Book Collection Summary & Breakdown');
+  // 6. Book Collection Summary & Grouped Breakdown
+  addSectionTitle('6. Book Collection Summary & Breakdown');
   const bcGrouped = t.validBooks.slice().sort((a, b) => {
     if (a.stream !== b.stream) return a.stream === STREET ? -1 : 1;
     const cmp = compareBookNumbersNatural(a.bookLabel, b.bookLabel);
@@ -201,8 +229,8 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   });
   y = tableEnd(doc) + 7;
 
-  // 6. Cheques & NEFT Register (BankBook & CashBook detailed ledgers intentionally excluded)
-  addSectionTitle('6. Cheques & NEFT Register');
+  // 7. Cheques & NEFT Register (BankBook & CashBook detailed ledgers intentionally excluded)
+  addSectionTitle('7. Cheques & NEFT Register');
   const chqBody = t.instruments.length > 0
     ? t.instruments.map((c, idx) => [
         String(idx + 1),

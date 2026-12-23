@@ -1,6 +1,7 @@
 import { BACKUP_HEADERS, buildBackupRows } from '../core/backup';
 import { downloadCsvFile } from '../core/csv';
 import { toNum, todayIso } from '../core/format';
+import { computeIncomeExpense } from '../core/incomeExpense';
 import { computeBookLedger, computeCategoryReport, getCombinedChequeTrackerRecords, type CategoryFilter } from '../core/totals';
 import type { Book } from '../core/types';
 import { getState } from '../store/appStore';
@@ -52,6 +53,23 @@ export function exportCategoryCsv(filter: CategoryFilter): void {
     'category_wise_report_2026.csv'
   );
   showToast('Category-wise report CSV downloaded.');
+}
+
+export function exportIncomeExpenseCsv(period: string): void {
+  const s = computeIncomeExpense(getState().entries, period);
+  const share = (part: number, whole: number) => (whole > 0 ? ((part / whole) * 100).toFixed(1) : '0.0');
+  downloadCsvFile(
+    ['Type', 'Category', 'Entries', 'Amount', 'Share %'],
+    [
+      ...s.incomeCategories.map(c => ['Income', c.category, c.entries.length, c.amount, share(c.amount, s.income)]),
+      ['Income', 'Total', s.incomeCategories.reduce((n, c) => n + c.entries.length, 0), s.income, ''],
+      ...s.expenseCategories.map(c => ['Expense', c.category, c.entries.length, c.amount, share(c.amount, s.expense)]),
+      ['Expense', 'Total', s.expenseCategories.reduce((n, c) => n + c.entries.length, 0), s.expense, ''],
+      [s.surplus < 0 ? 'Shortfall' : 'Surplus', '', '', s.surplus, '']
+    ],
+    `income_expenses_${period === 'ALL' ? '2026' : period}.csv`
+  );
+  showToast('Income and expenses CSV downloaded.');
 }
 
 export function exportBackupCsv(): void {
