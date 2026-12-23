@@ -4,6 +4,7 @@ import { update, useAppState } from '../store/appStore';
 import { isSignedIn, useSession } from '../store/sessionStore';
 import { openModal, toggleBanner, useUi } from '../store/uiStore';
 import { pull } from '../sync/engine';
+import { ConnectionAlert } from './ConnectionAlert';
 import { booksYear } from './exports';
 import { useSyncStatus, type SyncStatus } from '../sync/status';
 
@@ -108,6 +109,7 @@ export function Header() {
           </div>
         </nav>
       </div>
+      <ConnectionAlert />
     </header>
   );
 }

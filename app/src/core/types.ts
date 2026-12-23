@@ -69,6 +69,9 @@ export interface Unsaved {
   deleted: SyncBase;
 }
 
+/** A save whose answer has not arrived. `before` and `after` are the sync base without and with it. */
+export interface PendingSave { id: string; sheetId: string; before: SyncBase; after: SyncBase }
+
 /** Everything saved in localStorage. Older app versions read the same object, so add fields but never rename or remove one. */
 export interface AppState {
   activeView: ViewKey;
@@ -87,6 +90,8 @@ export interface AppState {
   cheques: Cheque[];
   bookCollections: BookCollection[];
   syncBase?: SyncBase;
+  /** Kept until Google confirms the save, also if the app is closed first. See sync/engine.ts. */
+  pendingSave?: PendingSave;
   /** Date of the sheet's Opening Balance row, which says what year the books are for. */
   booksStart?: string;
   /** Unsaved records for the next year, held while a closed year's other changes are saved. See sync/yearSwitch.ts. */

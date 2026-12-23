@@ -17,14 +17,36 @@ export class HttpError extends Error {
   }
 }
 
-async function apiGet<T>(sheetId: string, path: string, what: string): Promise<T> {
-  const res = await fetch(apiUrl(sheetId, path), { headers: authHeader() });
-  if (res.status === 401) {
-    clearToken();
-    throw new HttpError(401, 'OAuth session expired. Please sign in again.');
+/** No answer arrived: no connection, or one too slow to use. A write may still have reached the sheet. */
+export class NetworkError extends Error {
+  constructor(cause: unknown) {
+    super('No connection to Google', { cause });
+    this.name = 'NetworkError';
   }
+}
+
+// Without a limit, a request on a dead mobile connection can hang for minutes
+// and hold up every later pull and save.
+const READ_TIMEOUT_MS = 30_000;
+const WRITE_TIMEOUT_MS = 60_000;
+
+/** Browsers name the same network failure differently, so it is told apart here, by where it happens. */
+const orNetworkError = <T>(answer: Promise<T>): Promise<T> => answer.catch((err: unknown) => { throw new NetworkError(err); });
+const send = (url: string, options: RequestInit, timeout = READ_TIMEOUT_MS): Promise<Response> =>
+  orNetworkError(fetch(url, { ...options, signal: AbortSignal.timeout(timeout) }));
+
+/** Ends the sign-in after a 401, unless it was renewed while the request ran. */
+function endSession(usedToken: string): never {
+  if (getSession().token === usedToken) clearToken();
+  throw new HttpError(401, 'OAuth session expired. Please sign in again.');
+}
+
+async function apiGet<T>(sheetId: string, path: string, what: string): Promise<T> {
+  const { token } = getSession();
+  const res = await send(apiUrl(sheetId, path), { headers: authHeader() });
+  if (res.status === 401) endSession(token);
   if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status} reading ${what}`);
-  return await res.json() as T;
+  return await orNetworkError(res.json()) as T;
 }
 
 /** Reads several ranges in one request. A range with no values comes back as []. */
@@ -42,12 +64,12 @@ export async function readTab(sheetId: string, tabName: string): Promise<SheetRo
     const data = await apiGet<{ values?: SheetRows }>(sheetId, `/values/${encodeURIComponent(tabName)}`, tabName);
     return data.values ?? [];
   }
-  const res = await fetch(
+  const res = await send(
     `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}&_t=${Date.now()}`,
     { mode: 'cors' }
   );
   if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status} reading ${tabName}`);
-  const text = await res.text();
+  const text = await orNetworkError(res.text());
   if (text.trim().startsWith('<!DOCTYPE') || text.includes('accounts.google.com')) throw new Error('Sheet is private');
   return parseCsvText(text);
 }
@@ -55,11 +77,14 @@ export async function readTab(sheetId: string, tabName: string): Promise<SheetRo
 /** Every write goes through here, so the preview's block on the live sheet cannot be bypassed. */
 async function apiPost(sheetId: string, path: string, body: unknown): Promise<Response> {
   if (isWriteBlocked(sheetId)) throw new Error('The preview cannot write to the live sheet');
-  return fetch(apiUrl(sheetId, path), {
+  const { token } = getSession();
+  const res = await send(apiUrl(sheetId, path), {
     method: 'POST',
     headers: { ...authHeader(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
-  });
+  }, WRITE_TIMEOUT_MS);
+  if (res.status === 401) endSession(token);
+  return res;
 }
 
 /** Writes every range in one request: all of them or none. */
