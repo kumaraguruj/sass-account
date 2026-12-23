@@ -154,7 +154,8 @@ scenario('clearing the local cache after a save never deletes sheet rows', async
   b.addCash('Row B');
   await overlap(w, a, b, async () => { a.addCash('Row A'); await a.push(); });
   const clear = a.doc.getElementById('btnClearAll');
-  clear.click(); clear.click();
+  clear.click(); await sleep(0); clear.click();
+  assert.equal(a.state.entries.length, 0);
   await a.sync(false); await sleep(AUTO_PUSH);
   once(w, { 'Cash Book': ['Tea', 'Courier', 'Row B'] });
 });
@@ -197,6 +198,7 @@ scenario('deleting one row after a merge deletes only that row', async w => {
   unique(a);
   const id = a.cash().find(e => e.particular === 'New B').id;
   a.doc.querySelector(`#cashTableBody [data-entry-del="${id}"]`).click();
+  await sleep(0); // React shows the dialog just after the click
   a.doc.getElementById('btnConfirmOk').click();
   await sleep(AUTO_PUSH);
   assert.equal(w.count('Cash Book', 'New B'), 0);

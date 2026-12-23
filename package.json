@@ -1,13 +1,40 @@
 {
   "name": "sass-account",
   "private": true,
+  "type": "commonjs",
   "scripts": {
-    "test": "node --test tests/sync.test.js"
-  },
-  "devDependencies": {
-    "jsdom": "^26.1.0"
+    "dev": "vite app --mode preview",
+    "build": "vite build app --mode preview",
+    "build:live": "vite build app --mode live",
+    "build:test": "vite build app --mode test",
+    "typecheck": "tsc -p app",
+    "test:legacy": "node --test tests/sync.test.js",
+    "test:react": "npm run build:test && node --test tests/react.test.js && cross-env APP_HTML=app/dist-test/index.html node --test tests/sync.test.js",
+    "test:unit": "vitest run --root app",
+    "test": "npm run typecheck && npm run test:unit && npm run test:legacy && npm run test:react"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "chart.js": "4.4.1",
+    "jspdf": "2.5.1",
+    "jspdf-autotable": "3.8.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zustand": "5.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "autoprefixer": "10.7.1",
+    "cross-env": "10.1.0",
+    "jsdom": "26.1.0",
+    "postcss": "8.5.35",
+    "tailwindcss": "3.4.19",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
   }
 }

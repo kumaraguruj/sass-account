@@ -1,4 +1,5 @@
-// Runs index.html in jsdom as one or more devices sharing an in-memory Google Sheet.
+// Runs the app in jsdom as one or more devices sharing an in-memory Google Sheet.
+// APP_HTML picks the page: the original index.html (default) or the React test build.
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
@@ -6,7 +7,8 @@ const { JSDOM } = require('jsdom');
 const file = process.env.APP_HTML || path.join(__dirname, '..', 'index.html');
 const HOOK = 'function bootstrapApp() {';
 const source = fs.readFileSync(file, 'utf8');
-if (!source.includes(HOOK)) throw new Error('bootstrapApp() not found: update the test hook');
+// The React test build sets window.__t itself (app/src/main.tsx).
+if (!source.includes(HOOK) && !source.includes('__t:')) throw new Error('No test hook in this page: update the harness');
 const html = source
   .replace(/<script src="[^"]+"[^>]*><\/script>/g, '')
   .replace('tailwind.config =', 'window.tailwindConfig =')
@@ -112,7 +114,8 @@ function createWorld({ activityTab = true } = {}) {
     windows.push(dom.window);
     await sleep(150);
     const t = dom.window.__t;
-    return Object.assign(d, {
+    // Not Object.assign: it would read `state` once, and React replaces the state object.
+    return Object.defineProperties(d, Object.getOwnPropertyDescriptors({
       doc: dom.window.document,
       get state() { return t.state; },
       deleted: t.deleted,
@@ -132,7 +135,7 @@ function createWorld({ activityTab = true } = {}) {
         t.deleted.cash = true;
         t.state.hasDirtyLocalChanges = true;
       }
-    });
+    }));
   }
 
   return {

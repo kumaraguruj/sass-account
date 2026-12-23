@@ -1,0 +1,66 @@
+import { useStore } from 'zustand';
+import { createStore } from 'zustand/vanilla';
+import type { Book, BookCollection, Cheque, Entry } from '../core/types';
+
+export type Modal =
+  | { kind: 'entry'; entry: Entry | null; book: Book }
+  | { kind: 'contra' }
+  | { kind: 'cheque'; record: Cheque | null }
+  | { kind: 'collection'; records: BookCollection[] }
+  | { kind: 'activity' };
+
+export interface ConfirmRequest {
+  title: string;
+  message: string;
+  detail: string;
+  resolve: (ok: boolean) => void;
+}
+
+interface Toast { id: number; message: string; leaving: boolean }
+
+interface UiState {
+  modal: Modal | null;
+  confirm: ConfirmRequest | null;
+  toasts: Toast[];
+  isBannerHidden: boolean;
+  /** The PDF date the user picked; null follows the newest record. */
+  pdfDate: string | null;
+}
+
+const store = createStore<UiState>()(() => ({ modal: null, confirm: null, toasts: [], isBannerHidden: false, pdfDate: null }));
+
+export const useUi = <T>(selector: (s: UiState) => T): T => useStore(store, selector);
+export const openModal = (modal: Modal): void => store.setState({ modal });
+export const closeModal = (): void => store.setState({ modal: null });
+export const toggleBanner = (): void => store.setState(s => ({ isBannerHidden: !s.isBannerHidden }));
+export const getPdfDate = (): string | null => store.getState().pdfDate;
+export const setPdfDate = (pdfDate: string): void => store.setState({ pdfDate });
+
+export const isAnyModalOpen = (): boolean => {
+  const { modal, confirm } = store.getState();
+  return modal !== null || confirm !== null;
+};
+
+const TOAST_FADE_MS = 250;
+let toastSeq = 0;
+
+export function showToast(message: string, duration = 3200): void {
+  const id = ++toastSeq;
+  store.setState(s => ({ toasts: [...s.toasts, { id, message, leaving: false }] }));
+  setTimeout(() => {
+    store.setState(s => ({ toasts: s.toasts.map(t => (t.id === id ? { ...t, leaving: true } : t)) }));
+    setTimeout(() => store.setState(s => ({ toasts: s.toasts.filter(t => t.id !== id) })), TOAST_FADE_MS);
+  }, duration);
+}
+
+/** Asks before a delete. Not window.confirm(): some embedded browsers block it. */
+export function confirmDialog(request: Omit<ConfirmRequest, 'resolve'>): Promise<boolean> {
+  answerConfirm(false);
+  return new Promise(resolve => store.setState({ confirm: { ...request, resolve } }));
+}
+
+export function answerConfirm(ok: boolean): void {
+  const { confirm } = store.getState();
+  store.setState({ confirm: null });
+  confirm?.resolve(ok);
+}
