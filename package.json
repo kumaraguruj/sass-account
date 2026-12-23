@@ -1,0 +1,13 @@
+{
+  "name": "sass-account",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/sync.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

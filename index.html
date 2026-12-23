@@ -1667,6 +1667,22 @@
         return hay.includes('neft');
       }
 
+      let rowIdSeq = 0;
+      /** A row id that is unique on this device (sheet row numbers are not: a merge mixes rows from two reads). */
+      function newRowId() {
+        return `r_${Date.now().toString(36)}_${(rowIdSeq++).toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      }
+
+      /** Replaces missing and repeated ids, keeping the first row that uses each one. */
+      function withUniqueIds(items) {
+        const seen = new Set();
+        return items.map(it => {
+          const id = it.id && !seen.has(it.id) ? it.id : newRowId();
+          seen.add(id);
+          return id === it.id ? it : { ...it, id };
+        });
+      }
+
       let state = loadState();
       let oauthToken = '';
       let oauthTokenExpiry = 0;
@@ -1702,7 +1718,7 @@
       const SHEET_WRITE_LAST_ROW = 1000;
       // Bump on every release: open tabs compare it with the live page and
       // reload, so no device keeps running an old sync engine for days.
-      const APP_VERSION = '2026-12-23.3';
+      const APP_VERSION = '2026-12-23.4';
       let lastEmptyReadsKey = '';
       let isWritingToSheet = false;
       let clearCacheArmed = false;
@@ -1959,6 +1975,10 @@
               if (!merged.oauthClientId) merged.oauthClientId = DEFAULT_CLIENT_ID;
               if (!merged.bookGroupMode) merged.bookGroupMode = 'type_book_resp';
               if (!Array.isArray(merged.customCategories)) merged.customCategories = [];
+              // Caches saved by older versions can hold two rows with the same id.
+              merged.entries = withUniqueIds(merged.entries);
+              merged.cheques = withUniqueIds(merged.cheques);
+              merged.bookCollections = withUniqueIds(merged.bookCollections);
               if (merged.entries.length === 0 && merged.cheques.length === 0 && merged.bookCollections.length === 0) {
                 merged.hasDirtyLocalChanges = false;
                 merged.hasDirtyBookCollections = false;
@@ -4359,13 +4379,24 @@
        * (the old five separate reads every 5 s hit the Sheets per-minute read
        * quota, and failed reads are where data loss started). Returns
        * { tab: { ok: true, rows } | { ok: false, error } }.
+       * Signed in, out.saveIds also holds the recent save ids (see SAVE_IDS_RANGE).
        */
       async function readAllSyncTabs(sheetId) {
         const out = {};
         if (hasValidOAuthToken()) {
-          const qs = SYNC_TABS.map(t => `ranges=${encodeURIComponent(`'${syncTabName(t)}'`)}`).join('&');
-          const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values:batchGet?${qs}`;
-          const res = await fetch(url, { headers: { Authorization: `Bearer ${oauthToken}` } });
+          const readRanges = names => {
+            const qs = names.map(n => `ranges=${encodeURIComponent(n)}`).join('&');
+            const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values:batchGet?${qs}`;
+            return fetch(url, { headers: { Authorization: `Bearer ${oauthToken}` } });
+          };
+          const tabRanges = SYNC_TABS.map(t => `'${syncTabName(t)}'`);
+          const askedForSaveIds = hasSaveIdsCell;
+          let res = await readRanges(askedForSaveIds ? tabRanges.concat(SAVE_IDS_RANGE) : tabRanges);
+          if (res.status === 400 && askedForSaveIds) {
+            // Most likely the Activity Log tab does not exist yet.
+            hasSaveIdsCell = false;
+            res = await readRanges(tabRanges);
+          }
           if (res.status === 401) {
             oauthToken = '';
             oauthTokenExpiry = 0;
@@ -4380,6 +4411,10 @@
               const vr = ranges[i];
               out[t] = vr ? { ok: true, rows: Array.isArray(vr.values) ? vr.values : [] } : { ok: false, error: new Error('missing range') };
             });
+            if (hasSaveIdsCell) {
+              const cell = ((ranges[SYNC_TABS.length] || {}).values || [[]])[0][0];
+              out.saveIds = String(cell || '').split(/\s+/).filter(id => /^s[0-9a-z]+$/.test(id));
+            }
             return out;
           }
           if (res.status !== 400) {
@@ -4399,8 +4434,26 @@
         return out;
       }
 
-      /** Parses one tab's raw rows into app records (also learns the tab layout). */
+      /** Parses one tab's raw rows into app records with fresh ids (also learns the tab layout). */
       function parseSyncTab(tab, rows) {
+        return parseSyncTabRows(tab, rows).map(it => ({ ...it, id: newRowId() }));
+      }
+
+      /** Gives rows this device already has the ids it already uses for them. */
+      function keepLocalIds(tab, remote, local) {
+        const ids = new Map();
+        local.forEach(it => {
+          const k = syncKey(tab, it);
+          if (!ids.has(k)) ids.set(k, []);
+          ids.get(k).push(it.id);
+        });
+        return remote.map(it => {
+          const mine = ids.get(syncKey(tab, it));
+          return mine && mine.length ? { ...it, id: mine.shift() } : it;
+        });
+      }
+
+      function parseSyncTabRows(tab, rows) {
         if (tab === 'bank' || tab === 'cash') {
           const parsed = parseBookRows(rows, tab === 'bank' ? 'Bank' : 'Cash');
           if (parsed.opening > 0) {
@@ -4532,14 +4585,59 @@
         state.syncBase[tab] = items.map(it => syncKey(tab, it));
       }
 
+      // ---- Overlapping saves ----------------------------------------------
+      // A save reads the sheet, merges, then writes. If another device writes
+      // from a read made before our write, our rows vanish although our save
+      // succeeded. So every save also writes its id, in the same request, to a
+      // list kept in one cell of the Activity Log tab. A later read whose list
+      // lacks our id means that our save was overwritten, and it is applied
+      // again. A device that saw our save and then deleted a row keeps our id
+      // in the list, so deliberate deletes are never undone.
+      const SAVE_IDS_RANGE = "'Activity Log'!J1";
+      const SAVE_IDS_MAX = 40;
+      const OVERLAP_WINDOW_MS = 2 * 60 * 1000;
+      let hasSaveIdsCell = true;
+      // Saves still young enough to be overwritten:
+      // { id, sheetId, at, base: { tab: keys in the sheet before the save }, deletedFrom }.
+      let recentSaves = [];
+
+      const newSaveId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+
+      /**
+       * Checks recent saves against a fresh read. If one was overwritten, moves
+       * the sync base back to before it, so the normal merge adds and deletes
+       * the same rows again. Returns whether that happened.
+       */
+      function rewindOverwrittenSaves(saveIds) {
+        // No list (signed out, or the cell was cleared): nothing can be concluded.
+        if (!saveIds || !saveIds.length) return false;
+        const now = Date.now();
+        const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
+        recentSaves = recentSaves.filter(s => s.sheetId === sheetId);
+        const present = new Set(saveIds);
+        const isYoung = s => now - s.at < OVERLAP_WINDOW_MS;
+        // An old save may simply have been pushed off the end of a full list.
+        const lost = recentSaves.filter(s => !present.has(s.id) && (isYoung(s) || saveIds.length < SAVE_IDS_MAX));
+        recentSaves = recentSaves.filter(s => present.has(s.id) && isYoung(s));
+        if (!lost.length) return false;
+        const oldest = lost[0];
+        if (!state.syncBase || typeof state.syncBase !== 'object') state.syncBase = {};
+        Object.assign(state.syncBase, oldest.base);
+        lost.forEach(s => s.deletedFrom.forEach(t => { userDeletedFrom[t] = true; }));
+        state.hasDirtyLocalChanges = true;
+        saveState();
+        console.warn('Another device saved at the same moment; applying this device\'s last changes again.');
+        showToast('Another device saved at the same moment. Saving your last changes again.', 5000);
+        return true;
+      }
+
       const hasUnsyncedChanges = () => Boolean(state.hasDirtyLocalChanges || state.hasDirtyBookCollections);
 
       async function syncAllFromGoogleSheet(silent = false) {
         if (isSyncInProgress || isWritingToSheet) return;
-        const wasDirty = hasUnsyncedChanges();
         // Background pulls wait until this device's changes are pushed; the
         // push itself merges with whatever is in the sheet.
-        if (silent && wasDirty) return;
+        if (silent && hasUnsyncedChanges()) return;
 
         isSyncInProgress = true;
         document.querySelectorAll('.sync-icon').forEach(el => el.classList.add('animate-spin'));
@@ -4549,6 +4647,10 @@
 
         try {
           const reads = await readAllSyncTabs(sheetId);
+          // Something may have been saved, or a form opened, while the read ran.
+          if (silent && (hasUnsyncedChanges() || isAnyModalOpen())) return;
+          rewindOverwrittenSaves(reads.saveIds);
+          const wasDirty = hasUnsyncedChanges();
           const next = {};
           const emptyReads = [];
 
@@ -4568,7 +4670,7 @@
               emptyReads.push(syncTabName(tab));
               continue;
             }
-            next[tab] = wasDirty ? mergeSyncItems(tab, remote, getSyncBase(tab), local) : remote;
+            next[tab] = wasDirty ? mergeSyncItems(tab, remote, getSyncBase(tab), local) : keepLocalIds(tab, remote, local);
             setSyncBase(tab, remote);
             if (!wasDirty) userDeletedFrom[tab] = false;
           }
@@ -4679,7 +4781,16 @@
           for (let waited = 0; isSyncInProgress && waited < 15000; waited += 200) await sleep(200);
           lastWriteTimestamp = Date.now();
           const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
-          const reads = await readAllSyncTabs(sheetId);
+          let reads = await readAllSyncTabs(sheetId);
+          if (!hasSaveIdsCell) {
+            try {
+              await createActivityTab();
+              hasSaveIdsCell = true;
+              reads = await readAllSyncTabs(sheetId);
+            } catch (err) {
+              console.warn('Saving without overlap protection:', err);
+            }
+          }
           const failed = SYNC_TABS.filter(t => !reads[t].ok);
           if (failed.length) {
             console.warn('Push aborted, could not read:', failed.map(t => reads[t].error));
@@ -4688,6 +4799,8 @@
             return 'retry';
           }
 
+          rewindOverwrittenSaves(reads.saveIds);
+          const save = { id: newSaveId(), sheetId, at: 0, base: {}, deletedFrom: SYNC_TABS.filter(t => userDeletedFrom[t]) };
           const next = {};
           const write = {};
           const skipped = [];
@@ -4708,6 +4821,7 @@
             } else {
               next[tab] = merged;
               write[tab] = true;
+              save.base[tab] = remote.map(it => syncKey(tab, it));
               changes.push(...diffSyncItems(tab, remote, merged));
             }
           }
@@ -4751,7 +4865,17 @@
             data.push(paddedRange(resolvedTabNames.specialCollection, specialColLayout.startRow, built.endColLetter, built.values));
           }
 
-          if (data.length) await batchWriteRanges(data);
+          if (data.length) {
+            if (reads.saveIds) {
+              const ids = reads.saveIds.concat(save.id).slice(-SAVE_IDS_MAX);
+              data.push({ range: SAVE_IDS_RANGE, majorDimension: 'ROWS', values: [[`saves: ${ids.join(' ')}`]] });
+            }
+            await batchWriteRanges(data);
+            if (reads.saveIds) {
+              save.at = Date.now();
+              recentSaves.push(save);
+            }
+          }
           if (write.cash) cashHasCategoryHeader = true;
           syncStatus.lastSavedAt = Date.now();
           syncStatus.lastError = '';
@@ -5448,7 +5572,9 @@
           const streetNames = document.getElementById('bookColStreetNames').value.trim();
 
           if (id) {
-            const idx = state.bookCollections.findIndex(b => b.id === id);
+            let idx = state.bookCollections.findIndex(b => b.id === id);
+            // Changed on another device meanwhile: keep both.
+            if (idx < 0) idx = state.bookCollections.push({ id }) - 1;
             if (idx >= 0) {
               state.bookCollections[idx] = { ...state.bookCollections[idx], stream, bookLabel, date, responsible, amount, remarks, streetNames };
               // Refresh multi-book switcher option text if open
@@ -5501,6 +5627,7 @@
           if (id) {
             const idx = state.entries.findIndex(x => x.id === id);
             if (idx >= 0) state.entries[idx] = { ...state.entries[idx], ...item };
+            else state.entries.push(item); // changed on another device meanwhile: keep both
             closeEntryModal();
             showToast('Ledger entry updated.');
           } else {
@@ -5666,6 +5793,7 @@
           if (id) {
             const idx = state.cheques.findIndex(c => c.id === id);
             if (idx >= 0) state.cheques[idx] = { ...state.cheques[idx], ...rec };
+            else state.cheques.push(rec); // changed on another device meanwhile: keep both
             showToast('Record updated.');
           } else {
             state.cheques.push(rec);
@@ -5871,6 +5999,7 @@
           btn.textContent = 'Clear Local Cache';
           try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
           state = createInitialSnapshot();
+          recentSaves = []; // replaying one without its rows would delete them
           saveState();
           renderAll();
           showToast('Local cache cleared. Click Sync to reload from Google Sheet.');
