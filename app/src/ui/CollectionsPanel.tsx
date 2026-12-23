@@ -169,7 +169,7 @@ export function CollectionsPanel({ totals: t }: { totals: Totals }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
       <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200/80 shadow-soft overflow-hidden flex flex-col">
-        <div className="px-4 sm:px-5 py-4 border-b border-stone-200/80 bg-gradient-to-r from-stone-50/90 to-teal-50/50 flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-5 py-4 border-b border-stone-200/80 bg-gradient-to-r from-stone-50/90 to-teal-50/50 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900">Book Collection Summary</h2>
             <p className="text-xs text-slate-500">Street Collection (40) &amp; Special Book Collection (20)</p>

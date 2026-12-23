@@ -57,7 +57,7 @@ export function Charts({ entries, totals: t }: { entries: AppState['entries']; t
   const money = useMoney();
   const { slices, total } = topExpenses(entries);
   const hasData = slices.length > 0 && total > 0;
-  const bars = [t.bankBal, t.cashBal, t.totalBookAmt, t.neftAmt, t.pendingAmt].map(v => Math.max(0, v));
+  const bars = [t.bankBal, t.cashBal, t.totalBookAmt, t.neftAmt, t.pendingAmt];
 
   const expenseConfig = (): ChartConfiguration<'doughnut'> => ({
     type: 'doughnut',
@@ -90,7 +90,7 @@ export function Charts({ entries, totals: t }: { entries: AppState['entries']; t
     data: {
       labels: ['Bank Bal', 'Cash Bal', 'Book Col', 'NEFT', 'Pending'],
       datasets: [{
-        label: 'Amount', data: bars, backgroundColor: ['#0f766e', '#10b981', '#0891b2', '#0284c7', '#d97706'], borderRadius: 8, maxBarThickness: 42
+        label: 'Amount', data: bars, backgroundColor: ['#0f766e', '#10b981', '#0891b2', '#0284c7', '#d97706'].map((c, i) => ((bars[i] ?? 0) < 0 ? '#e11d48' : c)), borderRadius: 8, maxBarThickness: 42
       }]
     },
     options: {
@@ -98,7 +98,7 @@ export function Charts({ entries, totals: t }: { entries: AppState['entries']; t
       maintainAspectRatio: false,
       plugins: { legend: { display: false }, tooltip: { callbacks: { label: ({ parsed }) => ` ${money(parsed.y ?? 0)}` } } },
       scales: {
-        y: { beginAtZero: true, grid: { color: 'rgba(148, 163, 184, 0.16)' }, ticks: { font: { size: 11 } } },
+        y: { beginAtZero: true, grid: { color: 'rgba(148, 163, 184, 0.16)' }, ticks: { font: { size: 11 }, callback: v => money(v) } },
         x: { grid: { display: false }, ticks: { font: { size: 11 } } }
       }
     }

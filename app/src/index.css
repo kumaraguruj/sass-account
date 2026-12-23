@@ -105,6 +105,21 @@ table td, table th { font-variant-numeric: tabular-nums; }
   }
 }
 
+/* The first column stays in view while a wide table scrolls sideways */
+@media (max-width: 640px) {
+  .pin-first-column th:first-child,
+  .pin-first-column td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: #fff;
+    box-shadow: 1px 0 0 #e2e8f0;
+  }
+  .pin-first-column th:first-child { z-index: 11; }
+  .pin-first-column th:first-child,
+  .pin-first-column tfoot td:first-child { background-color: #f8fafc; }
+}
+
 /* Toasts slide in */
 #toastContainer > div { animation: toastIn 0.18s ease-out; }
 @keyframes toastIn {
