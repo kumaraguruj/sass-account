@@ -24,14 +24,14 @@ const signed = (money: Money, amount: number) => `${amount >= 0 ? '+' : ''}${mon
 function PdfBar({ state }: { state: AppState }) {
   const picked = useUi(s => s.pdfDate);
   return (
-    <div className={`${CARD} px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3`}>
+    <div className={`${CARD} px-4 sm:px-5 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3`}>
       <div>
         <h2 className="text-sm sm:text-base font-bold text-slate-900">On-Date Financial Summary Report</h2>
-        <p className="text-xs text-slate-500">Download a complete PDF snapshot covering all Dashboard KPIs, Charts, Monthly Flow, Category Report, Book Collections &amp; Cheques/NEFT</p>
+        <p className="hidden sm:block text-xs text-slate-500">Download a complete PDF snapshot covering all Dashboard KPIs, Charts, Monthly Flow, Category Report, Book Collections &amp; Cheques/NEFT</p>
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
         <div className="flex items-center gap-2">
-          <label htmlFor="pdfAsOfDate" className="text-xs font-semibold text-slate-600 whitespace-nowrap">As of Date:</label>
+          <label htmlFor="pdfAsOfDate" className="sr-only sm:not-sr-only text-xs font-semibold text-slate-600 whitespace-nowrap">As of Date:</label>
           <input id="pdfAsOfDate" type="date" className="min-h-[38px] px-3 py-1.5 rounded-xl border border-stone-200 bg-stone-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 transition" value={picked ?? defaultPdfDate(state)} onChange={e => setPdfDate(e.target.value)} />
         </div>
         <button id="btnDownloadPdfDash" type="button" className="min-h-[38px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 active:bg-teal-900 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer inline-flex items-center gap-1.5" onClick={() => void downloadPdf()}>
@@ -46,19 +46,23 @@ function PdfBar({ state }: { state: AppState }) {
 }
 
 function Kpi({ id, label, dot, value, detail, color = 'text-slate-900', isNegative = false, isDark = false, className = '' }: {
-  id: string; label: string; dot: string; value: string; detail: string; color?: string; isNegative?: boolean; isDark?: boolean; className?: string;
+  id: string; label: string; dot: string; value: string; detail: [name: string, value: string][]; color?: string; isNegative?: boolean; isDark?: boolean; className?: string;
 }) {
   const card = isDark
     ? 'bg-gradient-to-br from-[#0f3d3a] to-[#134e4a] text-white rounded-2xl border border-teal-800/50 shadow-card'
     : `${CARD} hover:shadow-card`;
   return (
-    <div className={`${card} hover:-translate-y-0.5 transition p-4 sm:p-5 relative overflow-hidden ${className}`}>
-      <div className="flex items-center justify-between">
-        <p className={`text-[11px] font-semibold uppercase tracking-wider ${isDark ? 'text-teal-200' : 'text-slate-500'}`}>{label}</p>
-        <span className={`w-2.5 h-2.5 rounded-full ring-4 ${dot}`} />
+    <div className={`${card} hover:-translate-y-0.5 transition p-3.5 sm:p-5 relative overflow-hidden ${className}`}>
+      <div className="flex items-start justify-between gap-2">
+        <p className={`text-xs sm:text-sm font-semibold ${isDark ? 'text-teal-100' : 'text-slate-600'}`}>{label}</p>
+        <span aria-hidden="true" className={`shrink-0 mt-1 w-2.5 h-2.5 rounded-full ring-4 ${dot}`} />
       </div>
-      <p id={id} className={`${isDark ? 'kpi-on-dark ' : ''}text-xl sm:text-2xl font-extrabold ${color} mt-2 tabular-nums break-all${isNegative ? ' is-negative' : ''}`}>{value}</p>
-      <p id={`${id}Sub`} className={`text-xs mt-1.5 tabular-nums ${isDark ? 'text-teal-200/90' : 'text-slate-500'}`}>{detail}</p>
+      <p id={id} className={`${isDark ? 'kpi-on-dark ' : ''}text-lg sm:text-2xl font-extrabold ${color} mt-1.5 sm:mt-2 tabular-nums break-words${isNegative ? ' is-negative' : ''}`}>{value}</p>
+      <dl id={`${id}Sub`} className={`text-xs mt-2 space-y-0.5 tabular-nums ${isDark ? 'text-teal-100/90' : 'text-slate-600'}`}>
+        {detail.map(([name, amount]) => (
+          <div key={name} className="flex flex-wrap justify-between gap-x-2"><dt>{name}</dt><dd className="font-medium">{amount}</dd></div>
+        ))}
+      </dl>
     </div>
   );
 }
@@ -66,12 +70,12 @@ function Kpi({ id, label, dot, value, detail, color = 'text-slate-900', isNegati
 function Kpis({ totals: t }: { totals: Totals }) {
   const money = useMoney();
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 sm:gap-4">
-      <Kpi id="kpiBank" label="Bank Balance" dot="bg-teal-600 ring-teal-50" value={money(t.bankBal)} isNegative={t.bankBal < 0} detail={`Receipt: ${money(t.bankIn)} | Payment: ${money(t.bankOut)}`} />
-      <Kpi id="kpiCash" label="Cash Balance" dot="bg-emerald-500 ring-emerald-50" value={money(t.cashBal)} isNegative={t.cashBal < 0} detail={`Receipt: ${money(t.cashIn)} | Payment: ${money(t.cashOut)}`} />
-      <Kpi id="kpiCombined" label="Combined Balance" dot="bg-amber-400 ring-amber-400/20" color="text-white" isDark value={money(t.combinedBal)} isNegative={t.combinedBal < 0} detail={`Bank: ${money(t.bankBal)} | Cash: ${money(t.cashBal)}`} />
-      <Kpi id="kpiPendingInstruments" label="Pending Cheques / NEFT" dot="bg-amber-500 ring-amber-50" color="text-amber-700" value={money(t.pendingAmt)} detail={`${t.pending.length} Pending | Cleared: ${money(t.clearedAmt)}`} />
-      <Kpi id="kpiBookCollection" label="Total Book Collection" dot="bg-cyan-600 ring-cyan-50" color="text-teal-800" className="sm:col-span-2 lg:col-span-1" value={money(t.totalBookAmt)} detail={`Street: ${money(t.streetAmt)} | Special: ${money(t.specialAmt)}`} />
+    <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 sm:gap-4">
+      <Kpi id="kpiBank" label="Bank Balance" dot="bg-teal-600 ring-teal-50" value={money(t.bankBal)} isNegative={t.bankBal < 0} detail={[['Receipts', money(t.bankIn)], ['Payments', money(t.bankOut)]]} />
+      <Kpi id="kpiCash" label="Cash Balance" dot="bg-emerald-500 ring-emerald-50" value={money(t.cashBal)} isNegative={t.cashBal < 0} detail={[['Receipts', money(t.cashIn)], ['Payments', money(t.cashOut)]]} />
+      <Kpi id="kpiCombined" label="Combined Balance" dot="bg-amber-400 ring-amber-400/20" color="text-white" isDark value={money(t.combinedBal)} isNegative={t.combinedBal < 0} className="col-span-2 lg:col-span-1 order-first lg:order-none" detail={[['Bank', money(t.bankBal)], ['Cash', money(t.cashBal)]]} />
+      <Kpi id="kpiPendingInstruments" label="Pending Cheques / NEFT" dot="bg-amber-500 ring-amber-50" color="text-amber-700" value={money(t.pendingAmt)} detail={[['Pending', String(t.pending.length)], ['Cleared', money(t.clearedAmt)]]} />
+      <Kpi id="kpiBookCollection" label="Total Book Collection" dot="bg-cyan-600 ring-cyan-50" color="text-teal-800" value={money(t.totalBookAmt)} detail={[['Street', money(t.streetAmt)], ['Special', money(t.specialAmt)]]} />
     </div>
   );
 }
@@ -88,7 +92,7 @@ function MonthlyFlow({ entries }: { entries: AppState['entries'] }) {
         </div>
         <span id="dashMonthlyPeriodCount" className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200/70 shrink-0 tabular-nums">{flow.rows.length} {plural(flow.rows.length, 'Period', 'Periods')}</span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto pin-first-column">
         <table className={TABLE}>
           <TableHead cell={CELL} columns={['Period', ['Entries', 'text-center'], ['Receipt (+)', 'text-right'], ['Payment (-)', 'text-right'], ['Net Flow', 'text-right'], ['Cumulative Net', 'text-right']]} />
           <tbody id="dashMonthlyFlowBody" className={TBODY}>

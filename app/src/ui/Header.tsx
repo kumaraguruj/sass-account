@@ -6,9 +6,10 @@ import { pull } from '../sync/engine';
 import { useSyncStatus, type SyncStatus } from '../sync/status';
 
 const CURRENCIES: [Currency, string][] = [['INR', '₹ INR'], ['USD', '$ USD'], ['EUR', '€ EUR']];
-const TABS: [ViewKey, string][] = [
-  ['dashboard', 'Executive Dashboard'], ['bankbook', 'BankBook'], ['cashbook', 'CashBook'],
-  ['cheques', 'Cheque Tracker'], ['import-export', 'Import / Export CSV']
+/** Phones show the short name, so that all five tabs fit. */
+const TABS: [key: ViewKey, name: string, shortName: string][] = [
+  ['dashboard', 'Executive Dashboard', 'Dashboard'], ['bankbook', 'BankBook', 'BankBook'], ['cashbook', 'CashBook', 'CashBook'],
+  ['cheques', 'Cheque Tracker', 'Cheques'], ['import-export', 'Import / Export CSV', 'Import']
 ];
 const TONES: Record<SyncStatus['tone'], string> = {
   idle: 'bg-white/10 border-white/15 text-teal-100',
@@ -40,12 +41,18 @@ export function Header() {
   const status = useSyncStatus();
   return (
     <header className="bg-gradient-to-r from-[#0c2d2c] via-[#113f3c] to-[#1c2e35] text-white shadow-lg border-b border-white/10 sticky top-0 z-30">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <h1 className="text-lg sm:text-2xl font-extrabold tracking-tight text-white leading-snug break-words">Sri Ayyappa Swamy Seva Sangam</h1>
-              <p className="text-[11px] sm:text-xs text-teal-200/85 mt-0.5 truncate">Komaleeswaranpet, Chennai - 600 002 · Income &amp; Expenses - 2026 · Chronological Order</p>
+              <h1 className="text-base sm:text-2xl font-extrabold tracking-tight text-white leading-snug break-words">Sri Ayyappa Swamy Seva Sangam</h1>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1 text-[11px] sm:text-xs">
+                <p className="hidden sm:block text-teal-200/85">Komaleeswaranpet, Chennai - 600 002 · Income &amp; Expenses - 2026 · Chronological Order</p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button id="syncStatePill" type="button" aria-haspopup="dialog" aria-controls="activityModal" title={`${status.detail} Click for recent activity.`} className={`px-2.5 py-0.5 rounded-full border cursor-pointer hover:bg-white/20 transition ${TONES[status.tone]}`} onClick={() => openModal({ kind: 'activity' })}>{status.text}</button>
+                  <span id="oauthStatusBadge" className={`px-2.5 py-0.5 rounded-full border ${connected ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-100' : 'bg-white/10 border-white/15 text-teal-200'}`}>{connected ? 'OAuth Connected' : 'Read-Only'}</span>
+                </div>
+              </div>
             </div>
             <div className="flex lg:hidden items-center gap-1.5 shrink-0">
               <button id="btnManualSyncMobile" onClick={() => void pull()} type="button" title="Sync Now" aria-label="Sync Now" className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/25 text-white border border-white/15 backdrop-blur-sm transition cursor-pointer flex items-center justify-center">
@@ -64,27 +71,24 @@ export function Header() {
             <button id="btnNewEntry" onClick={() => openModal({ kind: 'entry', entry: null, book: view === 'cashbook' ? 'Cash' : 'Bank' })} type="button" className="min-h-[40px] bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:from-amber-600 active:to-orange-600 text-slate-950 text-xs sm:text-sm font-bold px-3.5 sm:px-4 py-2 rounded-xl shadow-md shadow-amber-950/25 transition cursor-pointer truncate">+ New Entry</button>
           </div>
         </div>
-        <nav aria-label="Primary Navigation" className="mt-3 sm:mt-4 pt-3 border-t border-white/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
-            {TABS.map(([key, label]) => (
+        <nav aria-label="Primary Navigation" className="mt-2.5 sm:mt-4 pt-2 sm:pt-3 border-t border-white/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+          <div className="flex items-center gap-0.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
+            {TABS.map(([key, name, shortName]) => (
                 <button
                   key={key}
                   data-nav={key}
                   type="button"
                   aria-current={view === key ? 'page' : undefined}
-                  className={`nav-tab shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer transition ${view === key ? 'font-semibold bg-white text-teal-950 shadow-sm' : 'font-medium text-teal-100/90 hover:bg-white/10'}`}
+                  className={`nav-tab grow sm:grow-0 shrink-0 min-h-[40px] sm:min-h-[36px] px-2 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer transition ${view === key ? 'font-semibold bg-white text-teal-950 shadow-sm' : 'font-medium text-teal-100/90 hover:bg-white/10'}`}
                   onClick={() => update({ activeView: key })}
                 >
-                  {label}
+                  <span className="sm:hidden">{shortName}</span>
+                  <span className="hidden sm:inline">{name}</span>
                 </button>
               ))}
           </div>
-          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-[11px] sm:text-xs text-teal-200/90">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button id="syncStatePill" type="button" aria-haspopup="dialog" aria-controls="activityModal" title={`${status.detail} Click for recent activity.`} className={`px-2.5 py-0.5 rounded-full border cursor-pointer hover:bg-white/20 transition ${TONES[status.tone]}`} onClick={() => openModal({ kind: 'activity' })}>{status.text}</button>
-              <span id="oauthStatusBadge" className={`px-2.5 py-0.5 rounded-full border ${connected ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-100' : 'bg-white/10 border-white/15 text-teal-200'}`}>{connected ? 'OAuth Connected' : 'Read-Only'}</span>
-            </div>
-            <div className="hidden lg:flex items-center gap-2">
+          <div className="hidden lg:flex items-center justify-end gap-2 text-xs text-teal-200/90">
+            <div className="flex items-center gap-2">
               <span id="lastRefreshedLabel" className="text-teal-200/80">Last synced: {lastRefreshed}</span>
               {' '}
               <button id="btnManualSync" onClick={() => void pull()} type="button" title="Pull latest from Google Sheet (↻)" aria-label="Pull latest from Google Sheet" className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 transition cursor-pointer flex items-center gap-1">
