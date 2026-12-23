@@ -62,7 +62,7 @@ function BreakdownTable({ streams, total, byMember }: BreakdownProps) {
         {streams.flatMap(s => [
           <tr key={s.stream} className="bg-stone-50/90 border-y border-stone-200/80">
             <td colSpan={byMember ? undefined : 3} className={CELL}>
-              <StreamBadge stream={s.stream} />
+              <StreamBadge stream={s.stream} />{' '}
               <span className="ml-2 text-xs text-slate-500">{byMember ? 'Subtotal' : `${s.bookCount} Books · ${s.groups.length} Groups`}</span>
             </td>
             {byMember && <td className={`${CELL} text-xs text-slate-500`}>All Assigned</td>}

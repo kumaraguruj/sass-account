@@ -4,20 +4,24 @@ const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
 
-const file = process.env.APP_HTML || path.join(__dirname, '..', 'index.html');
 const HOOK = 'function bootstrapApp() {';
-const source = fs.readFileSync(file, 'utf8');
-// The React test build sets window.__t itself (app/src/main.tsx).
-if (!source.includes(HOOK) && !source.includes('__t:')) throw new Error('No test hook in this page: update the harness');
-const html = source
-  .replace(/<script src="[^"]+"[^>]*><\/script>/g, '')
-  .replace('tailwind.config =', 'window.tailwindConfig =')
-  .replace(HOOK, `window.__t = { get state() { return state; }, sync: syncAllFromGoogleSheet, push: pushToGoogleSheet, deleted: userDeletedFrom }; ${HOOK}`);
+
+/** Reads a built page and prepares it for jsdom: no external scripts, and window.__t exposed. */
+function loadPage(file) {
+  const source = fs.readFileSync(file, 'utf8');
+  // The React test build sets window.__t itself (app/src/main.tsx).
+  if (!source.includes(HOOK) && !source.includes('__t:')) throw new Error(`No test hook in ${file}: update the harness`);
+  return source
+    .replace(/<script src="[^"]+"[^>]*><\/script>/g, '')
+    .replace('tailwind.config =', 'window.tailwindConfig =')
+    .replace(HOOK, `window.__t = { get state() { return state; }, sync: syncAllFromGoogleSheet, push: pushToGoogleSheet, deleted: userDeletedFrom }; ${HOOK}`);
+}
+const defaultPage = loadPage(process.env.APP_HTML || path.join(__dirname, '..', 'index.html'));
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clone = v => JSON.parse(JSON.stringify(v));
 
-function createWorld({ activityTab = true } = {}) {
+function createWorld({ activityTab = true, tabs = {} } = {}) {
   const sheet = {
     'Bank Book': [['S No', 'Date', 'Particular', 'Purpose', 'Reference', 'Inward', 'Outward', 'Bank Balance'],
       ['1', '09/04/2026', 'Donor A', 'Seva & Offerings', '451', '5000.00', '', '5000'],
@@ -31,7 +35,8 @@ function createWorld({ activityTab = true } = {}) {
       ['2', '22/10/2026', '649582', 'Printer', 'Books', '900', '', 'Pending', 'Cheque']],
     'Street Collection': [['Book Number', 'Date', 'Responsible', 'Total Amount', 'Remarks', 'Street Names'],
       ['1', '2026-12-01', 'Ravi', '500', '', 'North St'], ['2', '2026-12-02', 'Mani', '700', '', 'South St']],
-    'Special Book Collection': [['Book Number', 'Date', 'Responsible', 'Total Amount'], ['1', '2026-12-01', 'Guru', '1000']]
+    'Special Book Collection': [['Book Number', 'Date', 'Responsible', 'Total Amount'], ['1', '2026-12-01', 'Guru', '1000']],
+    ...clone(tabs)
   };
   if (activityTab) sheet['Activity Log'] = [['Time', 'Device', 'Action', 'Book', 'Date', 'Details', 'Amount', 'Rows in book after save']];
 
@@ -97,15 +102,16 @@ function createWorld({ activityTab = true } = {}) {
   };
 
   const windows = [];
-  async function device() {
+  async function device({ page = defaultPage, tokenKey = 'sass_oauth_token_2026_v1', saved } = {}) {
     const d = { before: async () => 0, after: async () => {} };
-    const dom = new JSDOM(html, {
+    const dom = new JSDOM(page, {
       runScripts: 'dangerously', url: 'https://example.test/sass-account/', pretendToBeVisual: true,
       beforeParse(w) {
         w.fetch = (u, o) => serve(d, u, o);
         w.setInterval = () => 0; // tests trigger background pulls themselves
         w.console.warn = () => {};
-        w.sessionStorage.setItem('sass_oauth_token_2026_v1', JSON.stringify({ token: 'tok', expiry: Date.now() + 3600e3 }));
+        w.sessionStorage.setItem(tokenKey, JSON.stringify({ token: 'tok', expiry: Date.now() + 3600e3 }));
+        if (saved) w.localStorage.setItem('sass_bankbook_cashbook_2026_v7', saved);
         w.Chart = function () { return { destroy() {}, update() {} }; };
         w.HTMLCanvasElement.prototype.getContext = () => null;
         w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {} });
@@ -152,4 +158,4 @@ function gate() {
   return { wait, open };
 }
 
-module.exports = { createWorld, gate, sleep };
+module.exports = { createWorld, loadPage, gate, sleep };

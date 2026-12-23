@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import autoTable, { type CellHookData } from 'jspdf-autotable';
+import autoTable, { type CellHookData } from 'jspdf-autotable/es';
 import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, toNum } from '../core/format';
 import { compareBookNumbersNatural, STREET } from '../core/records';
 import { computeCategoryReport, computeMonthlyFlow, computeTotals } from '../core/totals';

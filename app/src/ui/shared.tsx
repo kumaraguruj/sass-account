@@ -57,7 +57,8 @@ const LINK_COLORS = { teal: 'text-teal-700', rose: 'text-rose-600', amber: 'text
 
 /** An Edit, Delete or status button in a table row. index.css sizes it through its data attribute. */
 export function RowAction({ color, className = '', ...props }: { color: keyof typeof LINK_COLORS } & ComponentProps<'button'>) {
-  return <button type="button" className={`text-xs font-semibold ${LINK_COLORS[color]} hover:underline cursor-pointer ${className}`} {...props} />;
+  // The space keeps neighbouring actions apart.
+  return <><button type="button" className={`text-xs font-semibold ${LINK_COLORS[color]} hover:underline cursor-pointer ${className}`} {...props} />{' '}</>;
 }
 
 export const typeBadge = (type: string): string => (type === 'NEFT' ? 'bg-cyan-50 text-cyan-800' : 'bg-stone-100 text-slate-700');
