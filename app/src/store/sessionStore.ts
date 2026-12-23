@@ -1,6 +1,7 @@
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { SESSION_TOKEN_KEY } from '../config';
+import type { YearMarks } from '../core/newYear';
 
 /** Sign-in and save progress. Not kept between visits, except the token, which lasts for the browser tab. */
 export interface Session {
@@ -12,6 +13,8 @@ export interface Session {
   lastError: string;
   retryAt: number;
   gaveUp: boolean;
+  /** What the last read of the sheet said about its neighbouring years. */
+  years: Pick<YearMarks, 'next' | 'previous'>;
 }
 
 /** Treat a token as expired slightly early, so a request never starts with one about to lapse. */
@@ -26,7 +29,7 @@ function loadToken(): Pick<Session, 'token' | 'tokenExpiry'> {
 }
 
 const store = createStore<Session>()(() => ({
-  ...loadToken(), isPulling: false, isPushing: false, lastSavedAt: 0, lastError: '', retryAt: 0, gaveUp: false
+  ...loadToken(), isPulling: false, isPushing: false, lastSavedAt: 0, lastError: '', retryAt: 0, gaveUp: false, years: { next: null, previous: null }
 }));
 
 export const getSession = store.getState;

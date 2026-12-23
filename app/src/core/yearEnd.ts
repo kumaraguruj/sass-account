@@ -6,11 +6,11 @@ import { computeIncomeExpense, pairTransfers, sumEntries, toPaise } from './inco
 // and what should be put right first. Nothing here changes any record.
 
 /** An Indian financial year, from 1 April to 31 March. */
-export interface FinancialYear { label: string; start: string; end: string; nextStart: string }
+export interface FinancialYear { startYear: number; label: string; start: string; end: string; nextStart: string }
 
 export function financialYear(startYear: number): FinancialYear {
   const next = startYear + 1;
-  return { label: `${startYear}-${String(next % 100).padStart(2, '0')}`, start: `${startYear}-04-01`, end: `${next}-03-31`, nextStart: `${next}-04-01` };
+  return { startYear, label: `${startYear}-${String(next % 100).padStart(2, '0')}`, start: `${startYear}-04-01`, end: `${next}-03-31`, nextStart: `${next}-04-01` };
 }
 
 /** The year in which the financial year of this date starts, or null when it has no readable date. */
@@ -20,8 +20,13 @@ function startYearOf(date: unknown): number | null {
   return month >= 4 ? year : year - 1;
 }
 
-/** The year that most entries belong to, so neither a mistyped date nor the first entries of April change it. */
-function yearOfBooks(entries: Entry[], today: string): FinancialYear {
+/**
+ * The year of the Opening Balance row. Without one, the year that most entries
+ * belong to, so neither a mistyped date nor the first entries of April change it.
+ */
+export function yearOfBooks({ booksStart, entries }: Pick<AppState, 'booksStart' | 'entries'>, today: string): FinancialYear {
+  const opened = startYearOf(booksStart);
+  if (opened !== null) return financialYear(opened);
   const counts = new Map<number, number>();
   for (const e of entries) {
     const year = startYearOf(e.date);
@@ -34,10 +39,10 @@ function yearOfBooks(entries: Entry[], today: string): FinancialYear {
 export type ProblemKind = 'negativeBank' | 'negativeCash' | 'oneSided' | 'undated' | 'beforeYear' | 'acrossYearEnd';
 export interface Problem { kind: ProblemKind; entries: Entry[] }
 
-type YearEndInput = Pick<AppState, 'openingBank' | 'openingCash' | 'entries' | 'cheques'>;
+type YearEndInput = Pick<AppState, 'openingBank' | 'openingCash' | 'entries' | 'cheques' | 'booksStart'>;
 
-export function buildYearEnd({ openingBank, openingCash, entries, cheques }: YearEndInput, today: string) {
-  const year = yearOfBooks(entries, today);
+export function buildYearEnd({ openingBank, openingCash, entries, cheques, booksStart }: YearEndInput, today: string) {
+  const year = yearOfBooks({ booksStart, entries }, today);
   const dateOf = (e: Entry) => (startYearOf(e.date) === null ? '' : normalizeDateStr(e.date));
   // Undated and too-early rows are in the ledgers' running balance, so they count here too.
   const isCounted = (e: Entry) => dateOf(e) <= year.end;

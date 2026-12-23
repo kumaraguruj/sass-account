@@ -61,6 +61,14 @@ export interface TabItems {
 export type SyncItem = Entry | Cheque | BookCollection;
 export type SyncBase = Partial<Record<SyncTab, string[]>>;
 
+/** What a device has not saved yet: whole records it added, and the sync keys of those it deleted. */
+export interface Unsaved {
+  entries: Entry[];
+  cheques: Cheque[];
+  bookCollections: BookCollection[];
+  deleted: SyncBase;
+}
+
 /** Everything saved in localStorage. Older app versions read the same object, so add fields but never rename or remove one. */
 export interface AppState {
   activeView: ViewKey;
@@ -79,6 +87,10 @@ export interface AppState {
   cheques: Cheque[];
   bookCollections: BookCollection[];
   syncBase?: SyncBase;
+  /** Date of the sheet's Opening Balance row, which says what year the books are for. */
+  booksStart?: string;
+  /** Unsaved records for the next year, held while a closed year's other changes are saved. See sync/yearSwitch.ts. */
+  heldForNextYear?: Unsaved;
 }
 
 /** Where a collection tab keeps each column (0-based; -1 when absent). */

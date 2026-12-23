@@ -29,18 +29,22 @@ const listOf = <T>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
 /** Fills gaps in, and repairs, a state saved by this or an older version. */
 export function hydrate(saved: Partial<AppState>): AppState {
   const base = createInitialState();
+  // The tab was closed while moving to the next year's sheet: put the held records back.
+  const held = saved.heldForNextYear;
   const state: AppState = {
     ...base,
     ...saved,
+    ...(held && { hasDirtyLocalChanges: true, hasDirtyBookCollections: true }),
+    heldForNextYear: undefined,
     sheetId: saved.sheetId || base.sheetId,
     oauthClientId: saved.oauthClientId || base.oauthClientId,
     bookGroupMode: saved.bookGroupMode || base.bookGroupMode,
     currency: saved.currency || base.currency,
     customCategories: listOf(saved.customCategories),
     // Caches saved by older versions can hold two rows with the same id.
-    entries: withUniqueIds(listOf(saved.entries)),
-    cheques: withUniqueIds(listOf(saved.cheques).map(repairCheque)),
-    bookCollections: withUniqueIds(listOf(saved.bookCollections)
+    entries: withUniqueIds([...listOf(saved.entries), ...listOf(held?.entries)]),
+    cheques: withUniqueIds([...listOf(saved.cheques), ...listOf(held?.cheques)].map(repairCheque)),
+    bookCollections: withUniqueIds([...listOf(saved.bookCollections), ...listOf(held?.bookCollections)]
       .filter(b => b && !isBookCollectionHeaderEntry(b.responsible, b.bookLabel))
       .map(repairCollection))
   };

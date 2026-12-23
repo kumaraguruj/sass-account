@@ -8,6 +8,9 @@ import { detectInstrumentType, isBookCollectionHeaderEntry } from './records';
 
 export interface ParsedBook {
   opening: number;
+  /** The Opening Balance row (1-based) if there is one with an amount in it. A balance of 0 counts. */
+  openingRow: number | null;
+  openingDate: string;
   entries: Entry[];
   dataStartRow: number;
   headerRow: number;
@@ -15,7 +18,7 @@ export interface ParsedBook {
 }
 
 export function parseBookRows(rows: SheetRows, bookName: Book): ParsedBook {
-  if (rows.length === 0) return { opening: 0, entries: [], dataStartRow: bookName === 'Bank' ? 3 : 2, headerRow: 1, hasCategoryHeader: false };
+  if (rows.length === 0) return { opening: 0, openingRow: null, openingDate: '', entries: [], dataStartRow: bookName === 'Bank' ? 3 : 2, headerRow: 1, hasCategoryHeader: false };
 
   let headerIdx = 0;
   for (let i = 0; i < Math.min(rows.length, 6); i++) {
@@ -42,6 +45,8 @@ export function parseBookRows(rows: SheetRows, bookName: Book): ParsedBook {
   const iBal = findCol(['balance', 'closing'], isBank ? 7 : 5);
 
   let opening = 0;
+  let openingRow: number | null = null;
+  let openingDate = '';
   let dataStartRow = headerIdx + 2; // 1-indexed sheet row after header
   const entries: Entry[] = [];
 
@@ -56,6 +61,8 @@ export function parseBookRows(rows: SheetRows, bookName: Book): ParsedBook {
 
     if (lowPart.includes('opening balance') || lowPart === 'opening bal' || lowPart === 'b/f' || lowPart === 'balance b/f') {
       opening = inw || bal || outw;
+      if ([iIn, iOut, iBal].some(c => String(r[c] ?? '').trim() !== '')) openingRow = i + 1;
+      openingDate = normalizeDateStr(r[iDate]);
       dataStartRow = i + 2; // row after Opening Balance
       continue;
     }
@@ -93,7 +100,7 @@ export function parseBookRows(rows: SheetRows, bookName: Book): ParsedBook {
     }
   }
 
-  return { opening, entries, dataStartRow, headerRow: headerIdx + 1, hasCategoryHeader: iCat >= 0 };
+  return { opening, openingRow, openingDate, entries, dataStartRow, headerRow: headerIdx + 1, hasCategoryHeader: iCat >= 0 };
 }
 
 export function parseChequeRows(rows: SheetRows): { items: Cheque[]; dataStartRow: number; hasSNo: boolean } {

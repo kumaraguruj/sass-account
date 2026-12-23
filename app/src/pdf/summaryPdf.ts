@@ -1,10 +1,11 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type CellHookData } from 'jspdf-autotable/es';
-import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, toNum } from '../core/format';
+import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, todayIso, toNum } from '../core/format';
 import { compareBookNumbersNatural, STREET } from '../core/records';
 import { buildStatement, statementCells } from '../core/statement';
 import { computeCategoryReport, computeMonthlyFlow, computeTotals } from '../core/totals';
 import type { AppState } from '../core/types';
+import { yearOfBooks } from '../core/yearEnd';
 
 // The on-date summary report. It leaves out the detailed BankBook and CashBook
 // ledgers on purpose. This module loads only when a PDF is asked for.
@@ -46,7 +47,7 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(204, 251, 241);
-  doc.text('Komaleeswaranpet, Chennai - 600 002  |  Income & Expenses - 2026', margin, 17);
+  doc.text(`Komaleeswaranpet, Chennai - 600 002  |  Income & Expenses - ${yearOfBooks(state, todayIso()).startYear}`, margin, 17);
   doc.text(`On-Date Financial Summary Report (As of ${formatDisplayDate(asOfDate)})`, margin, 22.5);
   doc.setFontSize(7.5);
   doc.text(`Generated: ${new Date().toLocaleString('en-IN')}`, pageW - margin, 22.5, { align: 'right' });

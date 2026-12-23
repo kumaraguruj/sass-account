@@ -1,9 +1,10 @@
 import { isWriteBlocked } from '../config';
-import { diffSyncItems, keepLocalIds, mergeSyncItems, syncKey, type SyncChange } from '../core/merge';
+import { diffSyncItems, keepLocalIds, mergeSyncItems, syncKey, unsavedChanges, type SyncChange } from '../core/merge';
+import { isDatedFrom, marksRange, NO_MARKS, parseMarks, recordDate, yearOfLink, type YearMarks } from '../core/newYear';
 import { parseBookRows, parseChequeRows, parseCollectionRows } from '../core/parse';
 import { newRowId, SPECIAL, STREET } from '../core/records';
 import { buildTabRanges, INITIAL_LAYOUT, TAB_NAMES, type ValueRange } from '../core/sheetRows';
-import type { AppState, BookCollection, Entry, SheetLayout, SheetRows, SyncBase, SyncItem, SyncTab, TabItems } from '../core/types';
+import type { AppState, BookCollection, Cheque, Entry, SheetLayout, SheetRows, SyncBase, SyncItem, SyncTab, TabItems, Unsaved } from '../core/types';
 import { signIn } from '../google/auth';
 import { HttpError, readRanges, readTab, writeRanges } from '../google/sheets';
 import { currentSheetId, getState, hasUnsyncedChanges, update } from '../store/appStore';
@@ -68,7 +69,8 @@ const baseKeys = (tab: SyncTab): string[] | null => {
 // ---- Reading ---------------------------------------------------------------
 
 type TabRead = { ok: true; rows: SheetRows } | { ok: false; error: unknown };
-interface SheetRead { tabs: Record<SyncTab, TabRead>; saveIds: string[] | null }
+/** `marks` is null when the Activity Log tab could not be read. */
+interface SheetRead { tabs: Record<SyncTab, TabRead>; saveIds: string[] | null; marks: YearMarks | null }
 
 // A save reads the sheet, merges, then writes. If another device writes from a
 // read made before our write, our rows vanish although our save succeeded. So
@@ -78,6 +80,8 @@ interface SheetRead { tabs: Record<SyncTab, TabRead>; saveIds: string[] | null }
 // and then deleted a row keeps our id in the list, so deliberate deletes are
 // never undone.
 const SAVE_IDS_RANGE = `'${ACTIVITY_TAB}'!J1`;
+/** The save ids, then the year marks (core/newYear.ts). */
+const META_RANGE = `'${ACTIVITY_TAB}'!J1:M1`;
 const SAVE_IDS_MAX = 40;
 const OVERLAP_WINDOW_MS = 2 * 60 * 1000;
 let hasSaveIdsCell = true;
@@ -93,28 +97,28 @@ const byTab = <T>(fn: (tab: SyncTab, i: number) => T) =>
 async function readSheet(sheetId: string): Promise<SheetRead> {
   if (isSignedIn()) {
     const tabRanges = SYNC_TABS.map(t => `'${TAB_NAMES[t]}'`);
-    const fromRanges = (ranges: SheetRows[], saveIds: string[] | null): SheetRead => ({
+    const fromRanges = (ranges: SheetRows[], saveIds: string[] | null, marks: YearMarks | null): SheetRead => ({
       tabs: byTab((_, i) => ({ ok: true, rows: ranges[i] ?? [] })),
-      saveIds
+      saveIds, marks
     });
     try {
       if (hasSaveIdsCell) {
         try {
-          const ranges = await readRanges(sheetId, [...tabRanges, SAVE_IDS_RANGE]);
-          const cell = String(ranges[SYNC_TABS.length]?.[0]?.[0] ?? '');
-          return fromRanges(ranges, cell.split(/\s+/).filter(id => /^s[0-9a-z]+$/.test(id)));
+          const ranges = await readRanges(sheetId, [...tabRanges, META_RANGE]);
+          const meta = ranges[SYNC_TABS.length]?.[0] ?? [];
+          return fromRanges(ranges, String(meta[0] ?? '').split(/\s+/).filter(id => /^s[0-9a-z]+$/.test(id)), parseMarks(meta.slice(1)));
         } catch (err) {
           if (!(err instanceof HttpError) || err.status !== 400) throw err;
           // Most likely the Activity Log tab does not exist yet.
           hasSaveIdsCell = false;
         }
       }
-      return fromRanges(await readRanges(sheetId, tabRanges), null);
+      return fromRanges(await readRanges(sheetId, tabRanges), null, null);
     } catch (error) {
       if (!(error instanceof HttpError) || error.status === 401) throw error;
       // 400: a tab name did not resolve. Read tab by tab instead, so the tabs
       // that do exist still sync.
-      if (error.status !== 400) return { tabs: byTab(() => ({ ok: false, error })), saveIds: null };
+      if (error.status !== 400) return { tabs: byTab(() => ({ ok: false, error })), saveIds: null, marks: null };
     }
   }
   const settled = await Promise.allSettled(SYNC_TABS.map(t => readTab(sheetId, TAB_NAMES[t])));
@@ -123,7 +127,7 @@ async function readSheet(sheetId: string): Promise<SheetRead> {
       const r = settled[i];
       return r?.status === 'fulfilled' ? { ok: true, rows: r.value } : { ok: false, error: r?.reason };
     }),
-    saveIds: null
+    saveIds: null, marks: null
   };
 }
 
@@ -135,7 +139,9 @@ function parseTab(tab: SyncTab, rows: SheetRows): SyncItem[] {
     case 'bank':
     case 'cash': {
       const parsed = parseBookRows(rows, tab === 'bank' ? 'Bank' : 'Cash');
-      if (parsed.opening > 0) update(tab === 'bank' ? { openingBank: parsed.opening } : { openingCash: parsed.opening });
+      // A new year can open with 0, so the row counts whatever its amount.
+      if (parsed.openingRow !== null) update(tab === 'bank' ? { openingBank: parsed.opening } : { openingCash: parsed.opening });
+      if (parsed.openingDate && (tab === 'bank' || !getState().booksStart)) update({ booksStart: parsed.openingDate });
       layout = tab === 'bank'
         ? { ...layout, bankDataStartRow: parsed.dataStartRow }
         : { ...layout, cashDataStartRow: parsed.dataStartRow, cashHeaderRow: parsed.headerRow, cashHasCategoryHeader: parsed.hasCategoryHeader };
@@ -188,6 +194,62 @@ function rewindOverwrittenSaves(saveIds: string[] | null): void {
   showToast('Another device saved at the same moment. Saving your last changes again.', 5000);
 }
 
+// ---- Moving to another sheet -----------------------------------------------
+
+const rememberYears = (marks: YearMarks | null): void => {
+  const { next, previous } = marks ?? NO_MARKS;
+  setSession({ years: { next, previous } });
+};
+
+/** This device's unsaved changes. With `start`, only records dated from then on. */
+export function unsavedFrom(start?: string): Unsaved {
+  const isWanted = (it: SyncItem) => !start || isDatedFrom(recordDate(it), start);
+  const isWantedKey = (key: string) => !start || isDatedFrom(key.match(/\d{4}-\d{2}-\d{2}/)?.[0], start);
+  const deleted: SyncBase = {};
+  const added = byTab(tab => {
+    const changes = unsavedChanges(tab, baseKeys(tab), localItems(tab));
+    if (changes.deleted) deleted[tab] = changes.deleted.filter(isWantedKey);
+    return changes.added.filter(isWanted);
+  });
+  return {
+    entries: [...added.bank, ...added.cash] as Entry[],
+    cheques: added.cheques as Cheque[],
+    bookCollections: [...added.street, ...added.special] as BookCollection[],
+    deleted
+  };
+}
+
+/** Nothing was added. Deletions alone never stop a save. */
+export const isNothing = (u: Unsaved): boolean => !u.entries.length && !u.cheques.length && !u.bookCollections.length;
+
+/**
+ * Points this device at another sheet. Its rows and its memory of the last sync
+ * belong to the old sheet, so they go: kept, they would be "restored" into the
+ * new one. Only the given unsaved changes come along.
+ */
+export async function moveToSheet(sheetId: string, unsaved?: Unsaved): Promise<void> {
+  // A pull or push that is still running would apply the old sheet's rows.
+  while (getSession().isPulling || getSession().isPushing) await sleep(100);
+  clearTimeout(autoSaveTimer);
+  retries = 0;
+  recentSaves = [];
+  layout = INITIAL_LAYOUT;
+  hasSaveIdsCell = true;
+  lastEmptyReads = '';
+  SYNC_TABS.forEach(t => { userDeletedFrom[t] = Boolean(unsaved?.deleted[t]?.length); });
+  const isDirty = unsaved !== undefined && (!isNothing(unsaved) || SYNC_TABS.some(t => userDeletedFrom[t]));
+  rememberYears(null);
+  setSession({ lastSavedAt: 0, lastError: '', retryAt: 0, gaveUp: false });
+  update({
+    sheetId,
+    entries: unsaved?.entries ?? [], cheques: unsaved?.cheques ?? [], bookCollections: unsaved?.bookCollections ?? [],
+    openingBank: 0, openingCash: 0, booksStart: '',
+    syncBase: unsaved?.deleted ?? {}, heldForNextYear: undefined,
+    hasDirtyLocalChanges: isDirty, hasDirtyBookCollections: isDirty
+  });
+  await pull();
+}
+
 // ---- Pull ------------------------------------------------------------------
 
 let lastEmptyReads = '';
@@ -199,7 +261,9 @@ export async function pull(silent = false): Promise<void> {
   if (isPulling || isPushing || (silent && hasUnsyncedChanges())) return;
   setSession({ isPulling: true });
   try {
-    const read = await readSheet(currentSheetId());
+    const sheetId = currentSheetId();
+    const read = await readSheet(sheetId);
+    if (currentSheetId() !== sheetId) return;
     // Something may have been saved, or a form opened, while the read ran.
     if (silent && (hasUnsyncedChanges() || isAnyModalOpen())) return;
     applyPull(read, silent);
@@ -212,6 +276,7 @@ export async function pull(silent = false): Promise<void> {
 }
 
 function applyPull(read: SheetRead, silent: boolean): void {
+  rememberYears(read.marks);
   rewindOverwrittenSaves(read.saveIds);
   const wasDirty = hasUnsyncedChanges();
   const next: Items = {};
@@ -306,12 +371,20 @@ async function readBeforePush(sheetId: string): Promise<SheetRead> {
 }
 
 async function mergeAndWrite(sheetId: string): Promise<PushResult> {
-  const { tabs, saveIds } = await readBeforePush(sheetId);
+  const { tabs, saveIds, marks } = await readBeforePush(sheetId);
+  rememberYears(marks);
   const failed = SYNC_TABS.filter(t => !tabs[t].ok);
   if (failed.length) {
     setSession({ lastError: `Couldn't read ${tabNames(failed, ', ')}` });
     showToast(`Couldn't read ${tabNames(failed, ', ')} first, so nothing was written. Your changes are kept on this device and will be retried.`, 6000);
     return 'retry';
+  }
+
+  if (marks?.next && !isNothing(unsavedFrom(yearOfLink(marks.next).start))) {
+    const message = `These books are closed. Switch to ${marks.next.label} to save entries dated in that year`;
+    setSession({ lastError: message });
+    showToast(`${message}. They are kept on this device.`, 8000);
+    return 'error';
   }
 
   rewindOverwrittenSaves(saveIds);
@@ -350,6 +423,8 @@ async function mergeAndWrite(sheetId: string): Promise<PushResult> {
   const data: ValueRange[] = written.flatMap(t => buildTabRanges(t, getState(), layout));
   if (data.length) {
     const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    // Names the sheet these books live in, so that a copy can be told from the original.
+    if (marks && marks.own !== sheetId) data.push(marksRange(ACTIVITY_TAB, { ...marks, own: sheetId }));
     if (saveIds) {
       const ids = [...saveIds, id].slice(-SAVE_IDS_MAX);
       data.push({ range: SAVE_IDS_RANGE, majorDimension: 'ROWS', values: [[`saves: ${ids.join(' ')}`]] });

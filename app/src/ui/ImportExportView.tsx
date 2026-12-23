@@ -4,12 +4,12 @@ import { parseCsvText } from '../core/csv';
 import { toNum } from '../core/format';
 import { signOut } from '../google/auth';
 import { clearLocalCache, importCsvRows, restoreBackup, type ColumnMap, type ImportTarget } from '../store/actions';
-import { getState, update, useAppState } from '../store/appStore';
+import { currentSheetId, getState, hasUnsyncedChanges, update, useAppState } from '../store/appStore';
 import { isSignedIn, useSession } from '../store/sessionStore';
 import { showToast } from '../store/uiStore';
-import { getLayout, pull, push, signInAndPull } from '../sync/engine';
+import { getLayout, moveToSheet, pull, push, signInAndPull, unsavedFrom } from '../sync/engine';
 import { downloadPdf } from './downloadPdf';
-import { exportAllLedgersCsv, exportBackupCsv, exportBookCsv, exportChequesCsv, exportCollectionsCsv } from './exports';
+import { booksYear, exportAllLedgersCsv, exportBackupCsv, exportBookCsv, exportChequesCsv, exportCollectionsCsv } from './exports';
 import { FILTER } from './shared';
 import { YearEndCard } from './YearEndCard';
 
@@ -72,10 +72,9 @@ export function ImportExportView() {
   const [isClearArmed, setClearArmed] = useState(false);
 
   const saveIds = () => {
-    update({
-      sheetId: sheetIdRef.current?.value.trim() || LIVE_SHEET_ID,
-      oauthClientId: clientIdRef.current?.value.trim() || DEFAULT_CLIENT_ID
-    });
+    const sheetId = sheetIdRef.current?.value.trim() || LIVE_SHEET_ID;
+    update({ oauthClientId: clientIdRef.current?.value.trim() || DEFAULT_CLIENT_ID });
+    if (sheetId !== currentSheetId()) void moveToSheet(sheetId, hasUnsyncedChanges() ? unsavedFrom() : undefined);
     showToast('Spreadsheet ID and OAuth Client ID saved.');
   };
 
@@ -132,7 +131,7 @@ export function ImportExportView() {
       <YearEndCard state={state} />
       <div className="bg-white rounded-2xl border border-stone-200/80 shadow-soft p-5 sm:p-6 space-y-4">
         <div>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900">Opening Balances (2026)</h2>
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900">Opening Balances ({booksYear(state)})</h2>
           <p className="text-xs sm:text-sm text-slate-500">Set opening balances used for running balance calculations across BankBook and CashBook</p>
         </div>
         <form id="openingBalancesForm" onSubmit={saveOpeningBalances} className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">

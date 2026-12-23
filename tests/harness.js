@@ -21,7 +21,8 @@ const defaultPage = loadPage(process.env.APP_HTML || path.join(__dirname, '..', 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clone = v => JSON.parse(JSON.stringify(v));
 
-function createWorld({ activityTab = true, tabs = {} } = {}) {
+/** `today` (such as '2027-04-02') sets the devices' clock. Every sheet id shows `sheet`, except those added to `others`. */
+function createWorld({ activityTab = true, tabs = {}, today } = {}) {
   const sheet = {
     'Bank Book': [['S No', 'Date', 'Particular', 'Purpose', 'Reference', 'Inward', 'Outward', 'Bank Balance'],
       ['1', '09/04/2026', 'Donor A', 'Seva & Offerings', '451', '5000.00', '', '5000'],
@@ -41,12 +42,15 @@ function createWorld({ activityTab = true, tabs = {} } = {}) {
   if (activityTab) sheet['Activity Log'] = [['Time', 'Device', 'Action', 'Book', 'Date', 'Details', 'Amount', 'Rows in book after save']];
 
   const colN = c => c.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  /** Other spreadsheets, by id. */
+  const others = {};
+
   const parseRange = r => {
     const m = r.match(/^'(.+?)'(?:!([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?)?$/);
     if (!m) throw new Error(`bad range ${r}`);
-    return { tab: m[1], col: m[2] ? colN(m[2]) : 0, row: m[3] ? Number(m[3]) - 1 : 0, cell: Boolean(m[2]) };
+    return { tab: m[1], col: m[2] ? colN(m[2]) : 0, row: m[3] ? Number(m[3]) - 1 : 0, cell: Boolean(m[2]), width: m[4] ? colN(m[4]) - colN(m[2]) + 1 : 1 };
   };
-  const write = ({ range, values }) => {
+  const write = (sheet, { range, values }) => {
     const { tab, col, row } = parseRange(range);
     const t = sheet[tab];
     values.forEach((vals, i) => {
@@ -61,11 +65,13 @@ function createWorld({ activityTab = true, tabs = {} } = {}) {
   };
   const reply = (status, body = {}) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
 
+  const main = sheet;
   // `device.before(kind)` and `device.after(kind)` let a test pause or fail one
   // request: kind is 'read' or 'write'.
   const serve = async (device, rawUrl, opts = {}) => {
     const url = decodeURIComponent(String(rawUrl));
     if (url.includes('?v=')) return reply(200);
+    const sheet = others[url.match(/spreadsheets\/([^/:?]+)/)?.[1]] ?? main;
     if (url.includes('values:batchGet')) {
       const forced = await device.before('read');
       if (forced) return reply(forced);
@@ -73,8 +79,9 @@ function createWorld({ activityTab = true, tabs = {} } = {}) {
       if (ranges.some(r => !sheet[r.tab])) return reply(400);
       const body = { valueRanges: ranges.map(r => {
         if (!r.cell) return { values: clone(sheet[r.tab]) };
-        const v = (sheet[r.tab][r.row] || [])[r.col];
-        return v ? { values: [[v]] } : {};
+        const row = (sheet[r.tab][r.row] || []).slice(r.col, r.col + r.width).map(v => v ?? '');
+        while (row.at(-1) === '') row.pop();
+        return row.length ? { values: [row] } : {};
       }) };
       await device.after('read');
       return reply(200, body);
@@ -84,7 +91,7 @@ function createWorld({ activityTab = true, tabs = {} } = {}) {
       if (forced) return reply(forced);
       const { data } = JSON.parse(opts.body);
       if (data.some(d => !sheet[parseRange(d.range).tab])) return reply(400);
-      data.forEach(write);
+      data.forEach(d => write(sheet, d));
       await device.after('write');
       return reply(200);
     }
@@ -108,9 +115,16 @@ function createWorld({ activityTab = true, tabs = {} } = {}) {
       runScripts: 'dangerously', url: 'https://example.test/sass-account/', pretendToBeVisual: true,
       beforeParse(w) {
         w.fetch = (u, o) => serve(d, u, o);
+        if (today) {
+          const RealDate = w.Date, shift = Date.parse(`${today}T06:00:00`) - Date.now();
+          w.Date = class extends RealDate {
+            constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + shift); }
+            static now() { return RealDate.now() + shift; }
+          };
+        }
         w.setInterval = () => 0; // tests trigger background pulls themselves
         w.console.warn = () => {};
-        w.sessionStorage.setItem(tokenKey, JSON.stringify({ token: 'tok', expiry: Date.now() + 3600e3 }));
+        w.sessionStorage.setItem(tokenKey, JSON.stringify({ token: 'tok', expiry: (today ? Date.parse(`${today}T06:00:00`) : Date.now()) + 3600e3 }));
         if (saved) w.localStorage.setItem('sass_bankbook_cashbook_2026_v7', saved);
         w.Chart = function () { return { destroy() {}, update() {} }; };
         w.HTMLCanvasElement.prototype.getContext = () => null;
@@ -127,6 +141,7 @@ function createWorld({ activityTab = true, tabs = {} } = {}) {
       deleted: t.deleted,
       push: () => t.push(),
       sync: silent => t.sync(silent),
+      openNewYear: address => t.openNewYear(address), // React only
       cash: () => t.state.entries.filter(e => e.book === 'Cash'),
       addCash(particular, amount = 50) {
         t.state.entries.push({ id: `t_${particular}`, date: '2026-12-20', book: 'Cash', type: 'OUTWARD', particular, category: 'Misc', reference: '', amount });
@@ -145,7 +160,7 @@ function createWorld({ activityTab = true, tabs = {} } = {}) {
   }
 
   return {
-    sheet, device,
+    sheet, others, device,
     count: (tab, text) => sheet[tab].filter(r => r.join('|').includes(text)).length,
     close: () => windows.forEach(w => w.close())
   };

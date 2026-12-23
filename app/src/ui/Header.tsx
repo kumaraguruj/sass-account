@@ -3,6 +3,7 @@ import { update, useAppState } from '../store/appStore';
 import { isSignedIn, useSession } from '../store/sessionStore';
 import { openModal, toggleBanner, useUi } from '../store/uiStore';
 import { pull } from '../sync/engine';
+import { booksYear } from './exports';
 import { useSyncStatus, type SyncStatus } from '../sync/status';
 
 const CURRENCIES: [Currency, string][] = [['INR', '₹ INR'], ['USD', '$ USD'], ['EUR', '€ EUR']];
@@ -39,6 +40,7 @@ export function Header() {
   const connected = useSession(s => isSignedIn(s));
   const isBannerHidden = useUi(s => s.isBannerHidden);
   const status = useSyncStatus();
+  const year = useAppState(booksYear);
   return (
     <header className="bg-gradient-to-r from-[#0c2d2c] via-[#113f3c] to-[#1c2e35] text-white shadow-lg border-b border-white/10 sticky top-0 z-30">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-4">
@@ -47,7 +49,7 @@ export function Header() {
             <div className="min-w-0">
               <h1 className="text-base sm:text-2xl font-extrabold tracking-tight text-white leading-snug break-words">Sri Ayyappa Swamy Seva Sangam</h1>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1 text-[11px] sm:text-xs">
-                <p className="hidden sm:block text-teal-200/85">Komaleeswaranpet, Chennai - 600 002 · Income &amp; Expenses - 2026 · Chronological Order</p>
+                <p className="hidden sm:block text-teal-200/85">Komaleeswaranpet, Chennai - 600 002 · Income &amp; Expenses - {year} · Chronological Order</p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button id="syncStatePill" type="button" aria-haspopup="dialog" aria-controls="activityModal" title={`${status.detail} Click for recent activity.`} className={`px-2.5 py-0.5 rounded-full border cursor-pointer hover:bg-white/20 transition ${TONES[status.tone]}`} onClick={() => openModal({ kind: 'activity' })}>{status.text}</button>
                   <span id="oauthStatusBadge" className={`px-2.5 py-0.5 rounded-full border ${connected ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-100' : 'bg-white/10 border-white/15 text-teal-200'}`}>{connected ? 'OAuth Connected' : 'Read-Only'}</span>
