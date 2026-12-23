@@ -1,8 +1,8 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type CellHookData } from 'jspdf-autotable/es';
 import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, toNum } from '../core/format';
-import { computeIncomeExpense } from '../core/incomeExpense';
 import { compareBookNumbersNatural, STREET } from '../core/records';
+import { buildStatement, statementCells } from '../core/statement';
 import { computeCategoryReport, computeMonthlyFlow, computeTotals } from '../core/totals';
 import type { AppState } from '../core/types';
 
@@ -110,29 +110,21 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   });
   y = tableEnd(doc) + 7;
 
-  // 2. Income & Expenses. Transfers and fixed deposits are not counted.
+  // 2. Income & Expenses, as receipts and payments with balances
   addSectionTitle('2. Income & Expenses');
-  const ie = computeIncomeExpense(t.entries);
-  const ieBody = [
-    ...ie.incomeCategories.map(c => ['Income', c.category, String(c.entries.length), money(c.amount)]),
-    ['Income', 'Total income', '', money(ie.income)],
-    ...ie.expenseCategories.map(c => ['Expense', c.category, String(c.entries.length), money(c.amount)]),
-    ['Expense', 'Total expenses', '', money(ie.expense)],
-    [ie.surplus < 0 ? 'Shortfall' : 'Surplus', 'Transfers and fixed deposits are not counted', '', money(ie.surplus)]
-  ];
-  const totalRows = new Set([ie.incomeCategories.length, ieBody.length - 2, ieBody.length - 1]);
+  const statement = statementCells(buildStatement({ ...state, entries: t.entries }));
   autoTable(doc, {
     startY: y,
     margin: { left: margin, right: margin },
-    head: [['Type', 'Category', 'Entries', 'Amount']],
-    body: ieBody,
-    styles: { fontSize: 7.6, cellPadding: 1.8 },
+    head: [['Receipts', 'Amount', 'Payments', 'Amount']],
+    body: statement.map(({ cells }) => cells.map(c => (typeof c === 'number' ? money(c) : c))),
+    styles: { fontSize: 7.6, cellPadding: 1.6 },
     headStyles: { fillColor: [15, 61, 58], textColor: 255 },
-    columnStyles: { 2: { halign: 'center' }, 3: { halign: 'right' } },
+    columnStyles: { 0: { cellWidth: 61 }, 1: { halign: 'right', cellWidth: 32 }, 2: { cellWidth: 61 }, 3: { halign: 'right', cellWidth: 32 } },
     didParseCell: data => {
-      if (data.section !== 'body' || !totalRows.has(data.row.index)) return;
-      data.cell.styles.fontStyle = 'bold';
-      data.cell.styles.fillColor = [241, 245, 249];
+      if (data.section !== 'body') return;
+      if (statement[data.row.index]?.isTotal[data.column.index < 2 ? 0 : 1]) data.cell.styles.fontStyle = 'bold';
+      if (data.row.index === statement.length - 1) data.cell.styles.fillColor = [226, 232, 240];
     }
   });
   y = tableEnd(doc) + 7;

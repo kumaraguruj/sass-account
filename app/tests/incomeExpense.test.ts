@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { balanceSteps, classifyEntry, computeIncomeExpense, findOneSidedTransfers } from '../src/core/incomeExpense';
+import { classifyEntry, computeIncomeExpense, pairTransfers, toPaise } from '../src/core/incomeExpense';
+import { buildStatement, statementCells } from '../src/core/statement';
 import { computeTotals } from '../src/core/totals';
 import { createInitialState } from '../src/store/appStore';
 import type { Book, Entry, EntryType } from '../src/core/types';
@@ -31,20 +32,20 @@ describe('classifyEntry', () => {
   });
 });
 
-describe('findOneSidedTransfers', () => {
+describe('pairTransfers', () => {
   const deposit = (amount: number, date?: string) => row('Bank', 'INWARD', 'Cash Deposit', 'Contra Transfer', amount, date);
   const handedOver = (amount: number, date?: string) => row('Cash', 'OUTWARD', 'Cash Deposit to Bank', 'Contra Transfer', amount, date);
 
   it('pairs each row once, even for repeated amounts', () => {
     const extra = deposit(500, '2026-12-09');
-    expect(findOneSidedTransfers([deposit(500), handedOver(500), extra])).toEqual([extra]);
+    expect(pairTransfers([deposit(500), handedOver(500), extra]).oneSided).toEqual([extra]);
   });
   it('pairs rows a day or two apart, but not weeks apart', () => {
-    expect(findOneSidedTransfers([deposit(500, '2026-12-01'), handedOver(500, '2026-11-30')])).toEqual([]);
-    expect(findOneSidedTransfers([deposit(500, '2026-12-01'), handedOver(500, '2026-11-01')])).toHaveLength(2);
+    expect(pairTransfers([deposit(500, '2026-12-01'), handedOver(500, '2026-11-30')]).oneSided).toEqual([]);
+    expect(pairTransfers([deposit(500, '2026-12-01'), handedOver(500, '2026-11-01')]).oneSided).toHaveLength(2);
   });
   it('does not pair two rows in the same direction', () => {
-    expect(findOneSidedTransfers([deposit(500), row('Cash', 'INWARD', 'Bank Withdrawal', 'Contra Transfer', 500)])).toHaveLength(2);
+    expect(pairTransfers([deposit(500), row('Cash', 'INWARD', 'Bank Withdrawal', 'Contra Transfer', 500)]).oneSided).toHaveLength(2);
   });
 });
 
@@ -62,7 +63,7 @@ describe('computeIncomeExpense', () => {
 
   it('counts banked cash once, as income when it was collected', () => {
     const s = computeIncomeExpense(entries);
-    expect([s.income, s.expense, s.surplus, s.fdPlaced]).toEqual([1500, 300, 1200, 5000]);
+    expect([s.income, s.expense, s.surplus]).toEqual([1500, 300, 1200]);
     expect(s.incomeCategories.map(c => [c.category, c.amount])).toEqual([['Cash Receipt', 1000], ['Seva & Offerings', 500]]);
     expect(s.months.map(m => [m.period, m.income, m.expense])).toEqual([['2026-11', 1000, 0], ['2026-12', 500, 300]]);
     expect(s.oneSided.map(e => e.amount)).toEqual([250]);
@@ -70,10 +71,6 @@ describe('computeIncomeExpense', () => {
   it('limits everything but the month list to one month', () => {
     const s = computeIncomeExpense(entries, '2026-11');
     expect([s.income, s.expense, s.oneSided.length, s.months.length]).toEqual([1000, 0, 0, 2]);
-  });
-  it('explains the closing balance exactly', () => {
-    const state = { ...createInitialState(), openingBank: 9000, openingCash: 700, entries };
-    expect(balanceSteps(state, computeIncomeExpense(entries)).closing).toBe(computeTotals(state).combinedBal);
   });
   it('lists quiet months, but not the decades before a mistyped year', () => {
     const on = (date: string) => row('Bank', 'INWARD', 'Arun K', 'Seva & Offerings', 1, date);
@@ -86,5 +83,48 @@ describe('computeIncomeExpense', () => {
   });
   it('is all zeros without entries', () => {
     expect(computeIncomeExpense([])).toMatchObject({ income: 0, expense: 0, surplus: 0, months: [], oneSided: [] });
+  });
+});
+
+describe('buildStatement', () => {
+  const state = {
+    ...createInitialState(), openingBank: 9000, openingCash: 700,
+    entries: [
+      row('Cash', 'INWARD', 'Street Collection', 'Cash Receipt', 1000.1, '2026-11-29'),
+      row('Cash', 'OUTWARD', 'Cash Deposit to Bank', 'Cash Expense', 1000.1, '2026-11-30'),
+      row('Bank', 'INWARD', 'Cash Deposit', 'Donations', 1000.1, '2026-12-01'),
+      row('Bank', 'INWARD', 'FD Maturity', 'Bank', 2000),
+      row('Bank', 'OUTWARD', 'FD Creation', 'Bank', 5000),
+      row('Bank', 'OUTWARD', 'Decorator', 'Pandal', 300.2),
+      row('Bank', 'OUTWARD', 'Cash Withdrawal (Self)', 'Contra Transfer', 250),
+      row('Cash', 'OUTWARD', 'Tea', 'Cash Expense', 900),
+      row('Bank', 'INWARD', 'Arun K', 'Seva & Offerings', 50, '')
+    ]
+  };
+  const labels = (rows: { rows: { label: string; amount: number }[] }[]) => rows.flatMap(s => s.rows.map(r => [r.label, r.amount]));
+
+  it.each(['ALL', '2026-11', '2026-12', 'Undated'])('comes to the same total on both sides for %s', period => {
+    const s = buildStatement(state, period);
+    expect(s.receipts.total).toBe(s.payments.total);
+  });
+  it('closes with the balances shown on the dashboard', () => {
+    const t = computeTotals(state);
+    expect(labels(buildStatement(state).payments.sections).slice(-2)).toEqual([['Bank', toPaise(t.bankBal)], ['Cash', toPaise(t.cashBal)]]);
+  });
+  it('opens a month with the balances the last one closed with', () => {
+    const november = labels(buildStatement(state, '2026-11').payments.sections).slice(-2);
+    expect(labels(buildStatement(state, '2026-12').receipts.sections).slice(0, 2)).toEqual(november);
+  });
+  it('explains a transfer that crosses a month end', () => {
+    expect(labels(buildStatement(state, '2026-11').payments.sections)).toContainEqual(['Transfers completed in another month', 1000.1]);
+    expect(labels(buildStatement(state).payments.sections).map(([label]) => label)).not.toContain('Transfers completed in another month');
+  });
+  it('lays both sides out in one table that ends with the totals', () => {
+    const s = buildStatement(state);
+    expect(statementCells(s).at(-1)?.cells).toEqual(['Total', s.receipts.total, 'Total', s.payments.total]);
+  });
+  it('has only balances when there are no entries', () => {
+    const s = buildStatement({ openingBank: 5, openingCash: 0, entries: [] });
+    expect([s.receipts.total, s.payments.total, s.receipts.sections.length]).toEqual([5, 5, 1]);
   });
 });

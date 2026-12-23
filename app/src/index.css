@@ -142,6 +142,9 @@ table td, table th { font-variant-numeric: tabular-nums; }
   html, body { background: #fff !important; background-image: none !important; }
   header, #syncBanner, #toastContainer, .fixed, button, select, input[type="search"],
   [id$="Pagination"], canvas { display: none !important; }
+  /* These buttons hold content: the lines of the statement and the month bars */
+  #incomeExpenseSummary table button { display: inline !important; }
+  #incomeExpenseSummary [data-ie-month] { display: block !important; }
   main { max-width: none !important; padding: 0 !important; }
   .shadow-soft, .shadow-card, .shadow-sm, .shadow-lg, .shadow-2xl { box-shadow: none !important; }
   .overflow-x-auto { overflow: visible !important; }
