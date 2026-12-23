@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type CellHookData } from 'jspdf-autotable/es';
+import logoDataUrl from '../assets/logo.png?inline';
 import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, todayIso, toNum } from '../core/format';
 import { compareBookNumbersNatural, STREET } from '../core/records';
 import { buildStatement, statementCells } from '../core/statement';
@@ -40,15 +41,18 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   // Top Banner Header
   doc.setFillColor(12, 45, 44);
   doc.rect(0, 0, pageW, 28, 'F');
+  const logoSize = 22;
+  const titleX = margin + logoSize + 4;
+  doc.addImage(logoDataUrl, 'PNG', margin, 3, logoSize, logoSize);
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
-  doc.text('Sri Ayyappa Swamy Seva Sangam', margin, 11);
+  doc.text('Sri Ayyappa Swamy Seva Sangam', titleX, 11);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(204, 251, 241);
-  doc.text(`Komaleeswaranpet, Chennai - 600 002  |  Income & Expenses - ${yearOfBooks(state, todayIso()).startYear}`, margin, 17);
-  doc.text(`On-Date Financial Summary Report (As of ${formatDisplayDate(asOfDate)})`, margin, 22.5);
+  doc.text(`Komaleeswaranpet, Chennai - 600 002  |  Income & Expenses - ${yearOfBooks(state, todayIso()).startYear}`, titleX, 17);
+  doc.text(`On-Date Financial Summary Report (As of ${formatDisplayDate(asOfDate)})`, titleX, 22.5);
   doc.setFontSize(7.5);
   doc.text(`Generated: ${new Date().toLocaleString('en-IN')}`, pageW - margin, 22.5, { align: 'right' });
 

@@ -1,3 +1,4 @@
+import logoUrl from '../assets/logo.png';
 import type { Currency, ViewKey } from '../core/types';
 import { update, useAppState } from '../store/appStore';
 import { isSignedIn, useSession } from '../store/sessionStore';
@@ -46,13 +47,16 @@ export function Header() {
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3">
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-2xl font-extrabold tracking-tight text-white leading-snug break-words">Sri Ayyappa Swamy Seva Sangam</h1>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1 text-[11px] sm:text-xs">
-                <p className="hidden sm:block text-teal-200/85">Komaleeswaranpet, Chennai - 600 002 · Income &amp; Expenses - {year} · Chronological Order</p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button id="syncStatePill" type="button" aria-haspopup="dialog" aria-controls="activityModal" title={`${status.detail} Click for recent activity.`} className={`px-2.5 py-0.5 rounded-full border cursor-pointer hover:bg-white/20 transition ${TONES[status.tone]}`} onClick={() => openModal({ kind: 'activity' })}>{status.text}</button>
-                  <span id="oauthStatusBadge" className={`px-2.5 py-0.5 rounded-full border ${connected ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-100' : 'bg-white/10 border-white/15 text-teal-200'}`}>{connected ? 'OAuth Connected' : 'Read-Only'}</span>
+            <div className="flex items-start sm:items-center gap-2.5 sm:gap-3.5 min-w-0">
+              <img src={logoUrl} alt="" width="137" height="137" className="w-11 h-11 sm:w-16 sm:h-16 shrink-0" />
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-2xl font-extrabold tracking-tight text-white leading-snug break-words">Sri Ayyappa Swamy Seva Sangam</h1>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1 text-[11px] sm:text-xs">
+                  <p className="hidden sm:block text-teal-200/85">Komaleeswaranpet, Chennai - 600 002 · Income &amp; Expenses - {year} · Chronological Order</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button id="syncStatePill" type="button" aria-haspopup="dialog" aria-controls="activityModal" title={`${status.detail} Click for recent activity.`} className={`px-2.5 py-0.5 rounded-full border cursor-pointer hover:bg-white/20 transition ${TONES[status.tone]}`} onClick={() => openModal({ kind: 'activity' })}>{status.text}</button>
+                    <span id="oauthStatusBadge" className={`px-2.5 py-0.5 rounded-full border ${connected ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-100' : 'bg-white/10 border-white/15 text-teal-200'}`}>{connected ? 'OAuth Connected' : 'Read-Only'}</span>
+                  </div>
                 </div>
               </div>
             </div>
