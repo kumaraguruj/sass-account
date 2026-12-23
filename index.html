@@ -245,9 +245,10 @@
         <!-- Sync State Pills & Desktop Controls -->
         <div class="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-[11px] sm:text-xs text-teal-200/90">
           <div class="flex flex-wrap items-center gap-1.5">
-            <span id="syncStatePill" class="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-teal-100">
+            <button id="syncStatePill" type="button" aria-haspopup="dialog" aria-controls="activityModal" title="Sync status and recent activity"
+              class="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-teal-100 cursor-pointer hover:bg-white/20 transition">
               Sync: Public Read
-            </span>
+            </button>
             <span id="oauthStatusBadge" class="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-teal-200">
               Read-Only
             </span>
@@ -1502,6 +1503,35 @@
     </div>
   </div>
 
+  <!-- Sync status & activity -->
+  <div id="activityModal" class="hidden fixed inset-0 z-[55] bg-slate-950/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby="activityTitle"
+      class="bg-white rounded-t-3xl sm:rounded-2xl border border-stone-200/80 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+      <div class="flex items-start justify-between gap-3 p-5 sm:p-6 border-b border-stone-100">
+        <div class="min-w-0">
+          <h3 id="activityTitle" class="text-base sm:text-lg font-bold text-slate-900">Sync status &amp; activity</h3>
+          <p id="activityStatusText" class="mt-1 text-sm text-slate-600 break-words"></p>
+        </div>
+        <button id="btnActivityClose" type="button" aria-label="Close" class="shrink-0 p-2 rounded-xl text-slate-500 hover:bg-stone-100 cursor-pointer transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div class="p-5 sm:p-6 space-y-4 overflow-y-auto">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="flex-1 min-w-[12rem] text-xs font-semibold text-slate-600">
+            This device's name (shown in the log)
+            <input id="deviceNameInput" type="text" maxlength="40" autocomplete="off"
+              class="mt-1 w-full min-h-[40px] px-3 py-2 rounded-xl border border-stone-200 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500" />
+          </label>
+          <button id="btnActivitySaveNow" type="button" class="hidden min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold cursor-pointer transition">Save now</button>
+          <a id="activityOpenSheet" href="#" target="_blank" rel="noopener" class="min-h-[40px] inline-flex items-center px-4 py-2 rounded-xl border border-stone-200 text-sm font-medium text-slate-700 hover:bg-stone-50 transition">Open sheet</a>
+        </div>
+        <p class="text-xs text-slate-500">Every save from any device adds its added and removed rows to the <strong>Activity Log</strong> tab of the sheet. A changed row shows as one removed row and one added row. Below are this device's recent saves.</p>
+        <div id="activityList" class="divide-y divide-stone-100 border border-stone-100 rounded-xl text-sm"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer" role="status" aria-live="polite" class="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:bottom-5 z-50 space-y-2 pointer-events-none"></div>
 
   <script>
@@ -1672,7 +1702,7 @@
       const SHEET_WRITE_LAST_ROW = 1000;
       // Bump on every release: open tabs compare it with the live page and
       // reload, so no device keeps running an old sync engine for days.
-      const APP_VERSION = '2026-12-23.1';
+      const APP_VERSION = '2026-12-23.3';
       let lastEmptyReadsKey = '';
       let isWritingToSheet = false;
       let clearCacheArmed = false;
@@ -1960,7 +1990,7 @@
       }
 
       function isAnyModalOpen() {
-        const ids = ['entryModal', 'contraModal', 'chequeModal', 'bookCollectionModal', 'confirmModal'];
+        const ids = ['entryModal', 'contraModal', 'chequeModal', 'bookCollectionModal', 'confirmModal', 'activityModal'];
         return ids.some(id => {
           const el = document.getElementById(id);
           return el && !el.classList.contains('hidden');
@@ -3182,7 +3212,7 @@
             ? 'px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-100'
             : 'px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-teal-200';
         }
-        if (pill) pill.textContent = connected ? 'Sync: Two-Way Live' : 'Sync: Public Read';
+        if (pill) renderSyncStatus();
         if (connState) {
           connState.textContent = connected ? 'Connected (Two-Way Write Enabled)' : 'Disconnected (Public Read Only)';
           connState.className = connected
@@ -4644,6 +4674,7 @@
         }
         if (isWritingToSheet) return 'busy';
         isWritingToSheet = true;
+        renderSyncStatus();
         try {
           for (let waited = 0; isSyncInProgress && waited < 15000; waited += 200) await sleep(200);
           lastWriteTimestamp = Date.now();
@@ -4652,6 +4683,7 @@
           const failed = SYNC_TABS.filter(t => !reads[t].ok);
           if (failed.length) {
             console.warn('Push aborted, could not read:', failed.map(t => reads[t].error));
+            syncStatus.lastError = `Couldn't read ${failed.map(syncTabName).join(', ')}`;
             showToast(`Couldn't read ${failed.map(syncTabName).join(', ')} first, so nothing was written. Your changes are kept on this device and will be retried.`, 6000);
             return 'retry';
           }
@@ -4659,6 +4691,7 @@
           const next = {};
           const write = {};
           const skipped = [];
+          const changes = [];
           for (const tab of SYNC_TABS) {
             const remote = parseSyncTab(tab, reads[tab].rows);
             const local = localSyncItems(tab);
@@ -4675,6 +4708,7 @@
             } else {
               next[tab] = merged;
               write[tab] = true;
+              changes.push(...diffSyncItems(tab, remote, merged));
             }
           }
           setLocalSyncItems(next);
@@ -4719,6 +4753,9 @@
 
           if (data.length) await batchWriteRanges(data);
           if (write.cash) cashHasCategoryHeader = true;
+          syncStatus.lastSavedAt = Date.now();
+          syncStatus.lastError = '';
+          queueActivity(changes);
 
           let changedDuringPush = false;
           SYNC_TABS.forEach(t => {
@@ -4742,16 +4779,330 @@
             ? `Saved. Kept ${skipped.join(' & ')} unchanged in the sheet: this device has no rows for it. Pull to reload.`
             : 'Saved changes to Google Sheet.', skipped.length ? 6000 : 3200);
           if (changedDuringPush) scheduleAutoPushAfterSave('Changes');
+          flushActivityLog();
           return 'ok';
         } catch (err) {
           console.error('pushToGoogleSheet:', err);
+          syncStatus.lastError = String((err && err.message) || 'Check permissions');
           saveState();
           renderAll();
           showToast(`Push failed: ${err.message || 'Check permissions'}. Your changes are kept on this device.`, 6000);
           return /HTTP (429|5\d\d)|Failed to fetch|NetworkError/i.test(String(err && err.message)) ? 'retry' : 'error';
         } finally {
           isWritingToSheet = false;
+          renderSyncStatus();
         }
+      }
+
+      // =========================================================================
+      // SYNC STATUS & ACTIVITY LOG
+      // Each successful push appends the rows it added to or removed from the
+      // sheet to an "Activity Log" tab (time, device, book, row), so a missing
+      // row can be traced to the save that removed it and typed back in. Log
+      // rows wait in a local queue until the append succeeds, and a failed
+      // append never fails the push itself.
+      // =========================================================================
+      const ACTIVITY_TAB = 'Activity Log';
+      const ACTIVITY_HEADER = ['Time', 'Device', 'Action', 'Book', 'Date', 'Details', 'Amount', 'Rows in book after save'];
+      const ACTIVITY_QUEUE_KEY = 'sass_activity_queue_v1';
+      const ACTIVITY_RECENT_KEY = 'sass_activity_recent_v1';
+      const DEVICE_NAME_KEY = 'sass_device_name_v1';
+      const ACTIVITY_QUEUE_MAX = 2000;
+      const ACTIVITY_RECENT_MAX = 100;
+      const SYNC_TAB_LABELS = { bank: 'Bank Book', cash: 'Cash Book', cheques: 'Cheques Issued', street: 'Street Collection', special: 'Special Book Collection' };
+
+      /** @type {{ lastSavedAt: number, lastError: string, retryAt: number, gaveUp: boolean }} */
+      const syncStatus = { lastSavedAt: 0, lastError: '', retryAt: 0, gaveUp: false };
+      let isFlushingActivity = false;
+
+      function readJsonStore(key, fallback) {
+        try {
+          const v = JSON.parse(localStorage.getItem(key) || 'null');
+          return Array.isArray(v) ? v : fallback;
+        } catch (_) {
+          return fallback;
+        }
+      }
+
+      function writeJsonStore(key, value) {
+        try {
+          localStorage.setItem(key, JSON.stringify(value));
+        } catch (_) { /* storage quota: the log is best effort */ }
+      }
+
+      function defaultDeviceName() {
+        const ua = navigator.userAgent || '';
+        const kind = /Android/i.test(ua) ? 'Android phone'
+          : /iPhone|iPad|iPod/i.test(ua) ? 'iPhone/iPad'
+          : /Windows/i.test(ua) ? 'Windows PC'
+          : /Macintosh|Mac OS/i.test(ua) ? 'Mac'
+          : /Linux/i.test(ua) ? 'Linux PC' : 'Browser';
+        return `${kind} ${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+      }
+
+      function getDeviceName() {
+        let name = '';
+        try { name = (localStorage.getItem(DEVICE_NAME_KEY) || '').trim(); } catch (_) { /* private mode */ }
+        if (!name) {
+          name = defaultDeviceName();
+          try { localStorage.setItem(DEVICE_NAME_KEY, name); } catch (_) { /* private mode */ }
+        }
+        return name;
+      }
+
+      function setDeviceName(name) {
+        const clean = String(name || '').trim().slice(0, 40);
+        try { localStorage.setItem(DEVICE_NAME_KEY, clean || defaultDeviceName()); } catch (_) { /* private mode */ }
+      }
+
+      /** Rows a push adds to and removes from one tab (multiset difference by syncKey). */
+      function diffSyncItems(tab, before, after) {
+        const keyOf = it => syncKey(tab, it);
+        const left = countKeys(before.map(keyOf));
+        const added = [];
+        for (const it of after) {
+          const k = keyOf(it);
+          const n = left.get(k) || 0;
+          if (n > 0) left.set(k, n - 1);
+          else added.push(it);
+        }
+        const right = countKeys(after.map(keyOf));
+        const removed = [];
+        for (const it of before) {
+          const k = keyOf(it);
+          const n = right.get(k) || 0;
+          if (n > 0) right.set(k, n - 1);
+          else removed.push(it);
+        }
+        const total = after.length;
+        return removed.map(item => ({ tab, action: 'Removed', item, total }))
+          .concat(added.map(item => ({ tab, action: 'Added', item, total })));
+      }
+
+      function describeSyncItem(tab, it) {
+        const join = parts => parts.map(p => String(p ?? '').trim()).filter(Boolean).join(' · ');
+        if (tab === 'bank' || tab === 'cash') {
+          return {
+            date: normalizeDateStr(it.date) || String(it.date || ''),
+            details: join([it.type === 'INWARD' ? 'Receipt' : 'Payment', it.particular, it.category, tab === 'bank' && it.reference ? `Ref ${it.reference}` : '']),
+            amount: toNum(it.amount)
+          };
+        }
+        if (tab === 'cheques') {
+          return {
+            date: normalizeDateStr(it.issuedDate) || String(it.issuedDate || ''),
+            details: join([`${it.type || 'Cheque'} ${it.chequeNumber || ''}`, it.payee, it.purpose, it.status || 'Pending']),
+            amount: toNum(it.amount)
+          };
+        }
+        return {
+          date: normalizeDateStr(it.date) || String(it.date || ''),
+          details: join([it.bookLabel ? `Book ${it.bookLabel}` : '', it.responsible, it.streetNames, it.remarks]),
+          amount: toNum(it.amount)
+        };
+      }
+
+      function localTimestamp(d = new Date()) {
+        const p = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+      }
+
+      /** Stores this push's changes locally: the sheet queue and the recent list. */
+      function queueActivity(changes) {
+        if (!changes.length) return;
+        const at = localTimestamp();
+        const device = getDeviceName();
+        const rows = changes.map(c => {
+          const d = describeSyncItem(c.tab, c.item);
+          return [at, device, c.action, SYNC_TAB_LABELS[c.tab] || c.tab, d.date, d.details, d.amount, c.total];
+        });
+        const queue = readJsonStore(ACTIVITY_QUEUE_KEY, []).concat(rows);
+        writeJsonStore(ACTIVITY_QUEUE_KEY, queue.slice(-ACTIVITY_QUEUE_MAX));
+        const recent = rows.slice().reverse().concat(readJsonStore(ACTIVITY_RECENT_KEY, []));
+        writeJsonStore(ACTIVITY_RECENT_KEY, recent.slice(0, ACTIVITY_RECENT_MAX));
+        renderActivityPanel();
+      }
+
+      async function sheetsFetch(path, body) {
+        const sheetId = (state.sheetId || DEFAULT_SHEET_ID).trim();
+        return fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}${path}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${oauthToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+      }
+
+      async function appendActivityRows(rows) {
+        const range = encodeURIComponent(`'${ACTIVITY_TAB}'!A:H`);
+        // RAW, so a particular such as "=SUM(...)" is stored as text, not run.
+        return sheetsFetch(`/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: rows });
+      }
+
+      /** Adds the Activity Log tab with a frozen header row. */
+      async function createActivityTab() {
+        const res = await sheetsFetch(':batchUpdate', {
+          requests: [{ addSheet: { properties: { title: ACTIVITY_TAB, gridProperties: { frozenRowCount: 1 } } } }]
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          if (!/already exists/i.test(text)) throw new Error(`Couldn't create the ${ACTIVITY_TAB} tab (HTTP ${res.status})`);
+          return;
+        }
+        const head = await appendActivityRows([ACTIVITY_HEADER]);
+        if (!head.ok) throw new Error(`Couldn't write the ${ACTIVITY_TAB} header (HTTP ${head.status})`);
+      }
+
+      /** Sends queued log rows to the sheet. Never throws. */
+      async function flushActivityLog() {
+        if (isFlushingActivity || !hasValidOAuthToken()) return;
+        const queue = readJsonStore(ACTIVITY_QUEUE_KEY, []);
+        if (!queue.length) return;
+        isFlushingActivity = true;
+        try {
+          let res = await appendActivityRows(queue);
+          if (res.status === 400) {
+            // The tab does not exist yet (range does not parse): add it once.
+            await createActivityTab();
+            res = await appendActivityRows(queue);
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          // Rows queued while the append ran stay for the next flush.
+          writeJsonStore(ACTIVITY_QUEUE_KEY, readJsonStore(ACTIVITY_QUEUE_KEY, []).slice(queue.length));
+        } catch (err) {
+          console.warn('Activity log not written yet; will retry on the next save.', err);
+        } finally {
+          isFlushingActivity = false;
+          renderActivityPanel();
+        }
+      }
+
+      function formatClock(ts) {
+        return new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+      }
+
+      /** One status for the header pill and the panel: text, tone and a longer sentence. */
+      function computeSyncStatus() {
+        const connected = hasValidOAuthToken();
+        const dirty = hasUnsyncedChanges();
+        if (isWritingToSheet) return { text: 'Saving…', tone: 'busy', detail: 'Saving your changes to the Google Sheet.' };
+        if (!connected) {
+          return dirty
+            ? { text: 'Saved on this device only', tone: 'warn', detail: 'Your changes are kept in this browser. Sign in with Google to save them to the sheet.' }
+            : { text: 'Sync: Public Read', tone: 'idle', detail: 'Reading the public sheet. Sign in with Google to make changes.' };
+        }
+        if (dirty && syncStatus.lastError) {
+          const retry = !syncStatus.gaveUp && syncStatus.retryAt > Date.now()
+            ? `Retrying at ${formatClock(syncStatus.retryAt)}.`
+            : 'Tap Save now to try again.';
+          return { text: syncStatus.gaveUp ? 'Not saved · tap to retry' : 'Not saved · retrying', tone: 'error', detail: `Last save failed: ${syncStatus.lastError}. Your changes are kept on this device. ${retry}` };
+        }
+        if (dirty) return { text: 'Unsaved changes', tone: 'warn', detail: 'Changes on this device will be saved to the sheet in a moment.' };
+        if (syncStatus.lastSavedAt) return { text: `Saved ${formatClock(syncStatus.lastSavedAt)}`, tone: 'ok', detail: `All changes saved to the sheet at ${formatClock(syncStatus.lastSavedAt)}.` };
+        return { text: 'Sync: Two-Way Live', tone: 'ok', detail: 'Signed in. Changes save to the sheet automatically.' };
+      }
+
+      const SYNC_TONE_CLASSES = {
+        idle: 'bg-white/10 border-white/15 text-teal-100',
+        ok: 'bg-emerald-500/20 border-emerald-400/30 text-emerald-100',
+        busy: 'bg-sky-500/20 border-sky-400/30 text-sky-100',
+        warn: 'bg-amber-400/20 border-amber-300/40 text-amber-100',
+        error: 'bg-rose-500/30 border-rose-400/50 text-rose-50'
+      };
+
+      function renderSyncStatus() {
+        const pill = document.getElementById('syncStatePill');
+        if (!pill) return;
+        const st = computeSyncStatus();
+        pill.textContent = st.text;
+        pill.title = `${st.detail} Click for recent activity.`;
+        pill.className = `px-2.5 py-0.5 rounded-full border cursor-pointer hover:bg-white/20 transition ${SYNC_TONE_CLASSES[st.tone] || SYNC_TONE_CLASSES.idle}`;
+        renderActivityPanel();
+      }
+
+      function renderActivityPanel() {
+        const modal = document.getElementById('activityModal');
+        if (!modal || modal.classList.contains('hidden')) return;
+        const st = computeSyncStatus();
+        const pending = readJsonStore(ACTIVITY_QUEUE_KEY, []).length;
+        const statusEl = document.getElementById('activityStatusText');
+        if (statusEl) {
+          statusEl.textContent = st.detail + (pending ? ` ${pending} log ${pending === 1 ? 'row is' : 'rows are'} waiting to be written to the Activity Log tab.` : '');
+        }
+        const saveNow = document.getElementById('btnActivitySaveNow');
+        if (saveNow) saveNow.classList.toggle('hidden', !(hasValidOAuthToken() && (hasUnsyncedChanges() || pending)));
+        const link = document.getElementById('activityOpenSheet');
+        if (link) link.href = `https://docs.google.com/spreadsheets/d/${encodeURIComponent((state.sheetId || DEFAULT_SHEET_ID).trim())}/edit`;
+        const list = document.getElementById('activityList');
+        if (!list) return;
+        const recent = readJsonStore(ACTIVITY_RECENT_KEY, []);
+        if (!recent.length) {
+          list.innerHTML = '<p class="p-4 text-slate-500">No saves from this device yet.</p>';
+          return;
+        }
+        list.innerHTML = recent.map(r => {
+          const [at, device, action, book, date, details, amount] = r;
+          const removed = action === 'Removed';
+          return `<div class="p-3 flex items-start gap-3">
+            <span class="shrink-0 mt-0.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${removed ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}">${escapeHtml(action)}</span>
+            <div class="min-w-0 flex-1">
+              <p class="text-slate-900 break-words">${escapeHtml(details || '(no details)')}</p>
+              <p class="text-xs text-slate-500">${escapeHtml(book)} · ${escapeHtml(date)} · saved ${escapeHtml(at)} by ${escapeHtml(device)}</p>
+            </div>
+            <span class="shrink-0 tabular-nums font-semibold ${removed ? 'text-rose-700 line-through' : 'text-slate-900'}">${escapeHtml(formatMoney(amount))}</span>
+          </div>`;
+        }).join('');
+      }
+
+      let activityReturnFocus = null;
+
+      function openActivityPanel() {
+        const modal = document.getElementById('activityModal');
+        if (!modal) return;
+        activityReturnFocus = document.activeElement;
+        const input = document.getElementById('deviceNameInput');
+        if (input) input.value = getDeviceName();
+        modal.classList.remove('hidden');
+        renderActivityPanel();
+        setTimeout(() => {
+          const close = document.getElementById('btnActivityClose');
+          if (close) close.focus();
+        }, 30);
+      }
+
+      function closeActivityPanel() {
+        const modal = document.getElementById('activityModal');
+        if (!modal || modal.classList.contains('hidden')) return;
+        modal.classList.add('hidden');
+        if (activityReturnFocus && typeof activityReturnFocus.focus === 'function' && document.contains(activityReturnFocus)) activityReturnFocus.focus();
+        activityReturnFocus = null;
+      }
+
+      function bindActivityPanel() {
+        const modal = document.getElementById('activityModal');
+        const pill = document.getElementById('syncStatePill');
+        if (!modal || !pill) return;
+        pill.addEventListener('click', openActivityPanel);
+        document.getElementById('btnActivityClose').addEventListener('click', closeActivityPanel);
+        modal.addEventListener('click', e => { if (e.target === modal) closeActivityPanel(); });
+        document.addEventListener('keydown', e => {
+          if (e.key === 'Escape' && !modal.classList.contains('hidden') && !confirmResolver) {
+            e.preventDefault();
+            closeActivityPanel();
+          }
+        });
+        const input = document.getElementById('deviceNameInput');
+        input.addEventListener('change', () => {
+          setDeviceName(input.value);
+          input.value = getDeviceName();
+          showToast(`This device is now "${input.value}" in the activity log.`);
+        });
+        document.getElementById('btnActivitySaveNow').addEventListener('click', async () => {
+          syncStatus.gaveUp = false;
+          autoPushRetries = 0;
+          if (hasUnsyncedChanges()) await runAutoPush();
+          await flushActivityLog();
+          renderSyncStatus();
+        });
       }
 
       // =========================================================================
@@ -4863,14 +5214,19 @@
           isPushInProgress = false;
           if (result === 'retry' && autoPushRetries < AUTO_PUSH_MAX_RETRIES) {
             autoPushRetries++;
+            syncStatus.gaveUp = false;
+            syncStatus.retryAt = Date.now() + 15000 * autoPushRetries;
             scheduleAutoPushAfterSave('Changes', 15000 * autoPushRetries);
           } else {
+            syncStatus.retryAt = 0;
+            syncStatus.gaveUp = result === 'retry' || result === 'error';
             if (result === 'ok') autoPushRetries = 0;
             if (autoPushQueued || result === 'busy') {
               autoPushQueued = false;
               scheduleAutoPushAfterSave();
             }
           }
+          renderSyncStatus();
         }
       }
 
@@ -4924,6 +5280,7 @@
       function bindEvents() {
         const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
         bindConfirmDialog();
+        bindActivityPanel();
 
         // Navigation Tabs
         document.querySelectorAll('.nav-tab').forEach(btn => {
