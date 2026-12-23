@@ -9,7 +9,7 @@ import { openModal } from '../store/uiStore';
 import { exportBookCsv } from './exports';
 import { EmptyCards, EmptyRow, FILTER, PeriodSelect, RowAction, TableHead, useMoney, validOption } from './shared';
 
-const PAGE_BUTTON = 'min-h-[36px] px-3.5 py-1.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-medium text-slate-700 transition cursor-pointer';
+const PAGE_BUTTON = 'min-h-[36px] px-2.5 sm:px-3.5 whitespace-nowrap py-1.5 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-medium text-slate-700 transition cursor-pointer';
 
 const findEntry = (id: string): Entry | undefined => getState().entries.find(e => e.id === id);
 
@@ -150,7 +150,7 @@ export function LedgerView({ book }: { book: Book }) {
             </tfoot>
           </table>
         </div>
-        <div id={`${id}Pagination`} className="mt-4 pt-3 border-t border-stone-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs sm:text-sm">
+        <div id={`${id}Pagination`} className="mt-4 pt-3 border-t border-stone-200/80 flex flex-col md:flex-row md:items-center md:justify-between gap-3 text-xs sm:text-sm">
           <div className="flex flex-wrap items-center gap-3 text-slate-600">
             <span id={`${id}PageInfo`} className="tabular-nums font-medium">Showing {rows.length ? start + 1 : 0}–{start + paged.length} of {rows.length} {entriesWord}</span>
             <label htmlFor={`${id}PageSize`} className="inline-flex items-center gap-1.5">
@@ -161,10 +161,12 @@ export function LedgerView({ book }: { book: Book }) {
               </select>
             </label>
           </div>
-          <div className="flex items-center justify-between sm:justify-end gap-2">
+          <div className="flex items-center justify-between md:justify-end gap-1.5 sm:gap-2">
+            <button id={`${id}FirstPage`} type="button" aria-label="First page" className={PAGE_BUTTON} disabled={page <= 1} onClick={() => setPage(1)}>«<span className="hidden sm:inline"> First</span></button>
             <button id={`${id}PrevPage`} type="button" className={PAGE_BUTTON} disabled={page <= 1} onClick={() => setPage(page - 1)}>← Prev</button>
-            <span id={`${id}PageLabel`} className="px-2.5 text-xs sm:text-sm font-semibold text-slate-700 tabular-nums whitespace-nowrap">Page {page} of {pageCount}</span>
+            <span id={`${id}PageLabel`} className="sm:px-2.5 text-xs sm:text-sm font-semibold text-slate-700 tabular-nums whitespace-nowrap"><span className="max-[359px]:hidden">Page </span>{page} of {pageCount}</span>
             <button id={`${id}NextPage`} type="button" className={PAGE_BUTTON} disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Next →</button>
+            <button id={`${id}LastPage`} type="button" aria-label="Last page" className={PAGE_BUTTON} disabled={page >= pageCount} onClick={() => setPage(pageCount)}><span className="hidden sm:inline">Last </span>»</button>
           </div>
         </div>
       </div>
