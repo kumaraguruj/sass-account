@@ -71,6 +71,7 @@ function createWorld({ activityTab = true, tabs = {}, today } = {}) {
   const serve = async (device, rawUrl, opts = {}) => {
     const url = decodeURIComponent(String(rawUrl));
     if (url.includes('?v=')) return reply(200);
+    if (url.includes('/gviz/')) return reply(403); // signed out: the sheet is private
     const sheet = others[url.match(/spreadsheets\/([^/:?]+)/)?.[1]] ?? main;
     if (url.includes('values:batchGet')) {
       const forced = await device.before('read');
@@ -109,7 +110,7 @@ function createWorld({ activityTab = true, tabs = {}, today } = {}) {
   };
 
   const windows = [];
-  async function device({ page = defaultPage, tokenKey = 'sass_oauth_token_2026_v1', saved } = {}) {
+  async function device({ page = defaultPage, tokenKey = 'sass_oauth_token_2026_v1', saved, signedIn = true, storage = [] } = {}) {
     const d = { before: async () => 0, after: async () => {} };
     const dom = new JSDOM(page, {
       runScripts: 'dangerously', url: 'https://example.test/sass-account/', pretendToBeVisual: true,
@@ -124,7 +125,8 @@ function createWorld({ activityTab = true, tabs = {}, today } = {}) {
         }
         w.setInterval = () => 0; // tests trigger background pulls themselves
         w.console.warn = () => {};
-        w.sessionStorage.setItem(tokenKey, JSON.stringify({ token: 'tok', expiry: (today ? Date.parse(`${today}T06:00:00`) : Date.now()) + 3600e3 }));
+        if (signedIn) w.sessionStorage.setItem(tokenKey, JSON.stringify({ token: 'tok', expiry: (today ? Date.parse(`${today}T06:00:00`) : Date.now()) + 3600e3 }));
+        storage.forEach(([k, v]) => w.localStorage.setItem(k, v));
         if (saved) w.localStorage.setItem('sass_bankbook_cashbook_2026_v7', saved);
         w.Chart = function () { return { destroy() {}, update() {} }; };
         w.HTMLCanvasElement.prototype.getContext = () => null;
@@ -142,6 +144,7 @@ function createWorld({ activityTab = true, tabs = {}, today } = {}) {
       push: () => t.push(),
       sync: silent => t.sync(silent),
       openNewYear: address => t.openNewYear(address), // React only
+      tick: () => t.tick(), // React only: what the 5-second timer does
       cash: () => t.state.entries.filter(e => e.book === 'Cash'),
       addCash(particular, amount = 50) {
         t.state.entries.push({ id: `t_${particular}`, date: '2026-12-20', book: 'Cash', type: 'OUTWARD', particular, category: 'Misc', reference: '', amount });

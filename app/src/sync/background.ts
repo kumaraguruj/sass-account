@@ -1,8 +1,11 @@
 import { APP_VERSION } from '../config';
 import { hasUnsyncedChanges } from '../store/appStore';
-import { getSession, isSignedIn } from '../store/sessionStore';
+import { getSession, isSignedIn, setSession, setWasSignedIn } from '../store/sessionStore';
 import { isAnyModalOpen, showToast } from '../store/uiStore';
-import { pull, scheduleAutoSave } from './engine';
+import { ensureSignInLoaded } from '../google/auth';
+import { announceConnection } from './connection';
+import { checkConnection, pull, scheduleAutoSave } from './engine';
+import { startRenewal } from './renewal';
 
 const PULL_EVERY_MS = 5000;
 const CHECK_VERSION_EVERY_MS = 10 * 60 * 1000;
@@ -21,13 +24,23 @@ async function checkForNewVersion(): Promise<void> {
 
 /** The first pull or save, then the timers. Called once, when the app starts. */
 export function startBackgroundSync(): void {
+  if (isSignedIn()) setWasSignedIn(true); // signed in before this was remembered
+  announceConnection();
+  startRenewal();
   if (hasUnsyncedChanges() && isSignedIn()) scheduleAutoSave('Unsaved changes');
   else void pull(true);
-  setInterval(() => { if (isSignedIn() && !isAnyModalOpen()) void pull(true); }, PULL_EVERY_MS);
+  setInterval(() => { void checkConnection(); }, PULL_EVERY_MS);
+  window.addEventListener('offline', () => setSession({ problem: 'offline' }));
+  window.addEventListener('online', () => {
+    ensureSignInLoaded();
+    void checkConnection();
+  });
   setInterval(() => { void checkForNewVersion(); }, CHECK_VERSION_EVERY_MS);
   // A tab opened before a release asks for a chart or PDF file that is no longer published.
   window.addEventListener('vite:preloadError', () => { void checkForNewVersion(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void checkForNewVersion();
+    if (document.visibilityState !== 'visible') return;
+    void checkConnection();
+    void checkForNewVersion();
   });
 }

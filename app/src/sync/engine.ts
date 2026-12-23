@@ -6,11 +6,12 @@ import { newRowId, SPECIAL, STREET } from '../core/records';
 import { buildTabRanges, INITIAL_LAYOUT, TAB_NAMES, type ValueRange } from '../core/sheetRows';
 import type { AppState, BookCollection, Cheque, Entry, SheetLayout, SheetRows, SyncBase, SyncItem, SyncTab, TabItems, Unsaved } from '../core/types';
 import { signIn } from '../google/auth';
-import { HttpError, readRanges, readTab, writeRanges } from '../google/sheets';
+import { HttpError, NetworkError, readRanges, readTab, writeRanges } from '../google/sheets';
 import { currentSheetId, getState, hasUnsyncedChanges, update } from '../store/appStore';
-import { getSession, isSignedIn, setSession } from '../store/sessionStore';
+import { clearToken, getSession, isSignedIn, setSession } from '../store/sessionStore';
 import { isAnyModalOpen, showToast } from '../store/uiStore';
 import { ACTIVITY_TAB, createActivityTab, flushActivityLog, queueActivity } from './activity';
+import { reportConnected, reportFailure } from './connection';
 
 // Two-way sync with the Google Sheet. The sheet is the source of truth: a
 // pull replaces this device's rows, or merges when it has unsaved changes, and
@@ -89,12 +90,25 @@ let hasSaveIdsCell = true;
 const byTab = <T>(fn: (tab: SyncTab, i: number) => T) =>
   Object.fromEntries(SYNC_TABS.map((t, i) => [t, fn(t, i)])) as Record<SyncTab, T>;
 
+async function readSheet(sheetId: string): Promise<SheetRead> {
+  try {
+    const read = await readAllTabs(sheetId);
+    const failed = SYNC_TABS.flatMap(t => { const r = read.tabs[t]; return r.ok ? [] : [r.error]; });
+    if (failed.length === SYNC_TABS.length) reportFailure(failed[0]);
+    else reportConnected();
+    return read;
+  } catch (err) {
+    reportFailure(err);
+    throw err;
+  }
+}
+
 /**
  * Reads all five tabs. Signed in, this is one request: separate reads every
  * few seconds exceeded the Sheets per-minute quota. Throws when the session
  * has expired or the network fails; other failures are reported per tab.
  */
-async function readSheet(sheetId: string): Promise<SheetRead> {
+async function readAllTabs(sheetId: string): Promise<SheetRead> {
   if (isSignedIn()) {
     const tabRanges = SYNC_TABS.map(t => `'${TAB_NAMES[t]}'`);
     const fromRanges = (ranges: SheetRows[], saveIds: string[] | null, marks: YearMarks | null): SheetRead => ({
@@ -194,6 +208,22 @@ function rewindOverwrittenSaves(saveIds: string[] | null): void {
   showToast('Another device saved at the same moment. Saving your last changes again.', 5000);
 }
 
+// ---- Saves without an answer -----------------------------------------------
+
+/**
+ * When the connection drops during a save, the rows may or may not be in the
+ * sheet. If a fresh read lists that save's id, they are: move the sync base to
+ * after it. Otherwise the next merge would add the same rows a second time.
+ */
+function settlePendingSave(saveIds: string[] | null): void {
+  const { pendingSave, syncBase } = getState();
+  if (!pendingSave || pendingSave.sheetId !== currentSheetId() || !saveIds?.includes(pendingSave.id)) return;
+  const { before, after } = pendingSave;
+  // The original app, or another tab, may have synced this device since.
+  const isUnchanged = SYNC_TABS.every(t => !after[t] || JSON.stringify(syncBase?.[t]) === JSON.stringify(before[t]));
+  update({ pendingSave: undefined, ...(isUnchanged && { syncBase: { ...syncBase, ...after } }) });
+}
+
 // ---- Moving to another sheet -----------------------------------------------
 
 const rememberYears = (marks: YearMarks | null): void => {
@@ -239,12 +269,12 @@ export async function moveToSheet(sheetId: string, unsaved?: Unsaved): Promise<v
   SYNC_TABS.forEach(t => { userDeletedFrom[t] = Boolean(unsaved?.deleted[t]?.length); });
   const isDirty = unsaved !== undefined && (!isNothing(unsaved) || SYNC_TABS.some(t => userDeletedFrom[t]));
   rememberYears(null);
-  setSession({ lastSavedAt: 0, lastError: '', retryAt: 0, gaveUp: false });
+  setSession({ lastSavedAt: 0, lastError: '', retryAt: 0, gaveUp: false, problem: '', failures: 0 });
   update({
     sheetId,
     entries: unsaved?.entries ?? [], cheques: unsaved?.cheques ?? [], bookCollections: unsaved?.bookCollections ?? [],
     openingBank: 0, openingCash: 0, booksStart: '',
-    syncBase: unsaved?.deleted ?? {}, heldForNextYear: undefined,
+    syncBase: unsaved?.deleted ?? {}, pendingSave: undefined, heldForNextYear: undefined,
     hasDirtyLocalChanges: isDirty, hasDirtyBookCollections: isDirty
   });
   await pull();
@@ -277,6 +307,7 @@ export async function pull(silent = false): Promise<void> {
 
 function applyPull(read: SheetRead, silent: boolean): void {
   rememberYears(read.marks);
+  settlePendingSave(read.saveIds);
   rewindOverwrittenSaves(read.saveIds);
   const wasDirty = hasUnsyncedChanges();
   const next: Items = {};
@@ -342,6 +373,7 @@ export async function push(): Promise<PushResult> {
   }
   if (getSession().isPushing) return 'busy';
   setSession({ isPushing: true });
+  const wasOffline = getSession().problem === 'offline';
   try {
     for (let waited = 0; getSession().isPulling && waited < 15_000; waited += 200) await sleep(200);
     return await mergeAndWrite(currentSheetId());
@@ -349,8 +381,9 @@ export async function push(): Promise<PushResult> {
     console.error('push:', err);
     const message = errorText(err) || 'Check permissions';
     setSession({ lastError: message });
-    showToast(`Push failed: ${message}. Your changes are kept on this device.`, 6000);
-    return /HTTP (429|5\d\d)|Failed to fetch|NetworkError/i.test(message) ? 'retry' : 'error';
+    // While offline the alert already says so; do not repeat it on every retry.
+    if (!wasOffline) showToast(`Push failed: ${message}. Your changes are kept on this device.`, 6000);
+    return err instanceof NetworkError || (err instanceof HttpError && (err.status === 429 || err.status >= 500)) ? 'retry' : 'error';
   } finally {
     setSession({ isPushing: false });
   }
@@ -387,9 +420,12 @@ async function mergeAndWrite(sheetId: string): Promise<PushResult> {
     return 'error';
   }
 
+  settlePendingSave(saveIds);
   rewindOverwrittenSaves(saveIds);
   const deletedFrom = SYNC_TABS.filter(t => userDeletedFrom[t]);
   const baseBefore: SyncBase = {};
+  /** This device's rows now include the sheet's, so its base must too, or a retry after a failed write adds them twice. */
+  const mergedBase: SyncBase = {};
   const next: Items = {};
   const written: SyncTab[] = [];
   const skipped: SyncTab[] = [];
@@ -406,14 +442,16 @@ async function mergeAndWrite(sheetId: string): Promise<PushResult> {
       // Never write a tab down to zero rows unless the user deleted them.
       skipped.push(tab);
       Object.assign(next, { [tab]: remote });
+      mergedBase[tab] = keysOf(tab, remote);
       continue;
     }
     Object.assign(next, { [tab]: merged });
     written.push(tab);
     baseBefore[tab] = keysOf(tab, remote);
+    if (!isWiped) mergedBase[tab] = baseBefore[tab];
     changes.push(...diffSyncItems(tab, remote, merged));
   }
-  update(itemsPatch(next));
+  update({ ...itemsPatch(next), syncBase: { ...getState().syncBase, ...mergedBase } });
 
   // What this push is about to save; edits made while it runs stay unsaved.
   const snapshot = () => SYNC_TABS.map(t => keysOf(t, localItems(t)).join('\n')).join('\n\n');
@@ -429,7 +467,15 @@ async function mergeAndWrite(sheetId: string): Promise<PushResult> {
       const ids = [...saveIds, id].slice(-SAVE_IDS_MAX);
       data.push({ range: SAVE_IDS_RANGE, majorDimension: 'ROWS', values: [[`saves: ${ids.join(' ')}`]] });
     }
-    await writeRanges(sheetId, data);
+    update({ pendingSave: saveIds ? { id, sheetId, before: { ...getState().syncBase }, after: syncedKeys } : undefined });
+    try {
+      await writeRanges(sheetId, data);
+    } catch (err) {
+      reportFailure(err);
+      // Google refused it, so nothing was written.
+      if (err instanceof HttpError && err.status < 500) update({ pendingSave: undefined });
+      throw err;
+    }
     if (saveIds) recentSaves.push({ id, sheetId, at: Date.now(), base: baseBefore, deletedFrom });
   }
 
@@ -440,6 +486,7 @@ async function mergeAndWrite(sheetId: string): Promise<PushResult> {
   const changedDuringPush = snapshot() !== pushed;
   update({
     syncBase: { ...getState().syncBase, ...syncedKeys },
+    pendingSave: undefined,
     lastRefreshed: clockNow(),
     ...(changedDuringPush ? {} : { hasDirtyLocalChanges: false, hasDirtyBookCollections: false })
   });
@@ -499,6 +546,44 @@ async function autoSave(): Promise<void> {
     isAutoSaveQueued = false;
     scheduleAutoSave();
   }
+}
+
+// ---- Staying connected -----------------------------------------------------
+
+/** After signing in again: saves what waited on this device, or loads what it missed. */
+export function resumeSync(): void {
+  retries = 0;
+  if (hasUnsyncedChanges()) scheduleAutoSave('Changes', 0);
+  else void pull(true);
+}
+
+let isProbing = false;
+
+/** Reads the sheet only to see whether it answers, then saves again if the last save failed. Changes nothing itself. */
+async function probe(): Promise<void> {
+  if (isProbing || getSession().isPulling || getSession().isPushing) return;
+  isProbing = true;
+  try {
+    await readSheet(currentSheetId());
+  } catch { /* already reported */ } finally {
+    isProbing = false;
+  }
+  const { problem, lastError } = getSession();
+  if (!problem && lastError && hasUnsyncedChanges()) resumeSync();
+}
+
+/** Runs every few seconds, and whenever the connection may be back. */
+export async function checkConnection(): Promise<void> {
+  const { token, problem } = getSession();
+  // Drop an ended sign-in now, so that the alert does not wait for the next request.
+  if (token && !isSignedIn()) clearToken();
+  if (!isSignedIn()) {
+    if (problem && navigator.onLine) reportConnected();
+    return;
+  }
+  // A pull gives way to unsaved changes and open forms, so it cannot tell whether the sheet answers.
+  if (problem && (hasUnsyncedChanges() || isAnyModalOpen())) await probe();
+  else if (!isAnyModalOpen()) await pull(true);
 }
 
 /** "Save now" in the activity panel: starts the retries afresh. */

@@ -3,6 +3,7 @@ import { IS_PREVIEW } from '../config';
 import { useAppState } from '../store/appStore';
 import { isSignedIn, useSession } from '../store/sessionStore';
 import { toggleBanner, useUi } from '../store/uiStore';
+import { useConnectionAlert } from '../sync/connection';
 import { push, signInAndPull } from '../sync/engine';
 import { switchYear } from '../sync/yearSwitch';
 import { booksYear } from './exports';
@@ -44,11 +45,12 @@ export function SyncBanner() {
   const isHidden = useUi(s => s.isBannerHidden);
   const connected = useSession(s => isSignedIn(s));
   const year = useAppState(booksYear);
+  const hasAlert = useConnectionAlert() !== null; // "Connected to" would contradict it
   return (
     <>
       {IS_PREVIEW && <PreviewNotice />}
       <YearClosedNotice />
-      {!isHidden && (
+      {!isHidden && !hasAlert && (
         <div id="syncBanner" className="bg-amber-50/90 backdrop-blur-sm border-b border-amber-200/70 text-stone-800 text-xs sm:text-sm">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3">
             <p id="syncBannerText" className="line-clamp-2 sm:truncate text-stone-800">

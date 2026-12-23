@@ -16,6 +16,9 @@ export function useSyncStatus(): SyncStatus {
       ? { text: 'Preview: kept on this device', tone: 'warn', detail: 'The preview never writes to the live sheet. Your changes stay in this browser.' }
       : { text: 'Preview: read only', tone: 'idle', detail: 'Reading the live sheet. The preview never writes to it.' };
   }
+  if (s.problem === 'offline') {
+    return { text: dirty ? 'Offline · not saved' : 'Offline', tone: 'error', detail: 'No connection to Google Sheets. Changes are kept on this device and saved when it returns.' };
+  }
   if (!isSignedIn(s)) {
     return dirty
       ? { text: 'Saved on this device only', tone: 'warn', detail: 'Your changes are kept in this browser. Sign in with Google to save them to the sheet.' }

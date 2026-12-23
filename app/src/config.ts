@@ -14,6 +14,7 @@ const key = (name: string) => (IS_PREVIEW ? `next_${name}` : name);
 export const STORAGE_KEY = key('sass_bankbook_cashbook_2026_v7');
 export const LEGACY_STORAGE_KEYS = [key('sass_bankbook_cashbook_2026_v6'), key('sass_bankbook_cashbook_2026_v5')];
 export const SESSION_TOKEN_KEY = key('sass_oauth_token_2026_v1');
+export const WAS_SIGNED_IN_KEY = key('sass_was_signed_in_v1');
 export const ACTIVITY_QUEUE_KEY = key('sass_activity_queue_v1');
 export const ACTIVITY_RECENT_KEY = key('sass_activity_recent_v1');
 export const DEVICE_NAME_KEY = key('sass_device_name_v1');
