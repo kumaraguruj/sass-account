@@ -1,0 +1,100 @@
+// The React app next to the original one. While people move over, devices with
+// either version share one sheet, so both must read and write it alike.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+const { createWorld, loadPage, sleep } = require('./harness');
+
+const legacy = loadPage(path.join(__dirname, '..', 'index.html'));
+const react = loadPage(path.join(__dirname, '..', 'app', 'dist-test', 'index.html'));
+const preview = loadPage(path.join(__dirname, '..', 'app', 'dist-test', 'preview', 'index.html'));
+
+async function inWorld(opts, fn) {
+  const world = createWorld(opts);
+  try { await fn(world); } finally { await sleep(50); world.close(); }
+}
+
+// Rows as people really type them: title rows, odd dates, missing cells.
+const MESSY = {
+  'Bank Book': [['Sri Ayyappa Seva', '', '', ''], [], ['S No', 'Date', 'Particular', 'Purpose', 'Reference', 'Inward', 'Outward', 'Bank Balance'],
+    ['', '', 'Opening Balance', '', '', '12,500.50', '', '12500.50'],
+    ['1', '1/4/26', 'Donor "A"', '', '', '₹5,000', '', ''],
+    ['2', '2026-04-02', 'NEFT to Kumar', 'Books', 'UTR 88', '', '1,200.75', ''],
+    ['3', '05-Apr-2026', 'Rent, hall', 'Rent', '77', '', '(300)', ''],
+    ['', '', '', '', '', '', '', ''], ['4', '', 'No date', 'Misc', '', '10', '', ''],
+    ['', '', 'Total', '', '', '5010', '1500.75', '']],
+  'Cash Book': [['S No', 'Date', 'Particular', 'Inward', 'Outward', 'Current Balance'],
+    ['1', '26.05.2026', 'Tea', '', '100', ''], ['2', '27/05/2026', 'கோவில்', '225.00', '', ''], ['3', '27/05/2026', 'Both', '10', '20', '']],
+  'Cheques Issued': [['Issued Date', 'Cheque Number', 'Cheque Name', 'Purpose', 'Amount', 'Cleared Date', 'Status'],
+    ['21/10/2026', '649581', 'Self', '', '12,135', '02/12/2026', ''], ['', 'NEFT991', 'Kumar', 'Books', '50', '', 'pending'], ['22/10/2026', '', 'Printer', '', '9', '', 'CLEARED']],
+  'Street Collection': [['Street'], ['Date', 'Book No', 'Responsible', 'Total Amount', 'Street Names'], ['01/12/2026', '1', 'Ravi', '500', 'North'], ['', '2', '', '', ''], ['', '12A', 'Mani', '1,700', '']],
+  'Special Book Collection': [['Book Number', 'Date', 'Responsible', 'Total Amount'], ['Book #3', '2026-12-01', 'Guru', '1000'], ['', '', 'Total', '1000']]
+};
+
+const withoutIds = list => list.map(({ id: _id, ...rest }) => rest);
+const records = d => JSON.parse(JSON.stringify({
+  entries: withoutIds(d.state.entries), cheques: withoutIds(d.state.cheques), bookCollections: withoutIds(d.state.bookCollections),
+  openingBank: d.state.openingBank, openingCash: d.state.openingCash, syncBase: d.state.syncBase
+}));
+
+for (const [name, tabs] of Object.entries({ usual: {}, messy: MESSY })) {
+  test(`reads and writes the ${name} sheet exactly as the original app does`, async () => {
+    const run = page => {
+      let result;
+      return inWorld({ tabs }, async w => {
+        const d = await w.device({ page });
+        const read = records(d);
+        d.addCash('Added'); d.addBook('Zed');
+        assert.equal(await d.push(), 'ok');
+        const { 'Activity Log': _log, ...sheet } = w.sheet;
+        result = JSON.parse(JSON.stringify({ read, sheet, after: records(d) }));
+      }).then(() => result);
+    };
+    const [a, b] = await Promise.all([run(legacy), run(react)]);
+    assert.ok(a.read.entries.length > 0);
+    assert.deepEqual(b, a);
+  });
+}
+
+test('devices on the original and the React app keep each other\'s changes', () => inWorld({}, async w => {
+  const old = await w.device({ page: legacy }), next = await w.device({ page: react });
+  old.addCash('From old'); next.addCash('From new');
+  await old.push(); await next.push();
+  next.deleteCash('Tea'); await next.push();
+  await old.sync(true);
+  assert.equal(w.count('Cash Book', 'From old'), 1);
+  assert.equal(w.count('Cash Book', 'From new'), 1);
+  assert.equal(w.count('Cash Book', 'Tea'), 0);
+  assert.equal(old.cash().map(e => e.particular).sort().join(), 'Courier,From new,From old');
+}));
+
+test('the React app takes over a device with unsaved changes without duplicating rows', () => inWorld({}, async w => {
+  const old = await w.device({ page: legacy });
+  await old.push(); // the first save tidies dates and amounts
+  const before = JSON.stringify(w.sheet['Bank Book']);
+  old.addCash('Unsaved');
+  const next = await w.device({ page: react, saved: JSON.stringify(old.state) });
+  assert.equal(next.state.hasDirtyLocalChanges, true);
+  assert.deepEqual(records(next), records(old));
+  assert.equal(await next.push(), 'ok');
+  assert.equal(JSON.stringify(w.sheet['Bank Book']), before);
+  for (const x of ['Opening Balance', 'Tea', 'Courier', 'Unsaved']) assert.equal(w.count('Cash Book', x), 1, x);
+}));
+
+test('the preview reads the live sheet but never writes to it', () => inWorld({}, async w => {
+  const d = await w.device({ page: preview, tokenKey: 'next_sass_oauth_token_2026_v1' });
+  assert.ok(d.cash().length > 0, 'it reads');
+  let writes = 0;
+  d.before = async kind => { if (kind === 'write') writes++; return 0; };
+  const before = JSON.stringify(w.sheet);
+  d.addCash('Trial');
+  assert.equal(await d.push(), 'error');
+  assert.equal(writes, 0);
+  assert.equal(JSON.stringify(w.sheet), before);
+  const keys = Object.keys(d.doc.defaultView.localStorage);
+  assert.ok(keys.length && keys.every(k => k.startsWith('next_')), `keys: ${keys}`);
+
+  d.state.sheetId = 'a-copy';
+  assert.equal(await d.push(), 'ok');
+  assert.equal(w.count('Cash Book', 'Trial'), 1);
+}));

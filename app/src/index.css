@@ -1,0 +1,142 @@
+html, body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: #f8f7f4;
+  background-image: radial-gradient(at 0% 0%, rgba(13, 148, 136, 0.07) 0px, transparent 50%),
+                    radial-gradient(at 100% 0%, rgba(217, 119, 6, 0.06) 0px, transparent 45%);
+  background-attachment: fixed;
+  color: #0f172a;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+h1, h2, h3, .font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+.sticky-head th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: #f8fafc;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+.app-view {
+  display: none;
+}
+.app-view.is-active {
+  display: block;
+  animation: fadeSlideIn 0.2s ease-out;
+}
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+@media (max-width: 640px) {
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* ---------- UI polish (presentation only) ---------- */
+::selection { background: rgba(13, 148, 136, 0.18); }
+
+/* Visible keyboard focus everywhere, invisible for mouse clicks */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid #0d9488;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+header :focus-visible { outline-color: #fbbf24; }
+
+/* Numbers line up in every table */
+table td, table th { font-variant-numeric: tabular-nums; }
+
+/* Quiet zebra striping + clearer row hover in data tables */
+:where(main table tbody tr:nth-child(even)) { background-color: rgba(248, 247, 244, 0.65); }
+:where(main table tbody tr:hover) { background-color: rgba(240, 253, 250, 0.9); }
+:where(main table tbody tr) { transition: background-color 0.12s ease; }
+
+/* Slim, tinted scrollbars on horizontally scrolling tables */
+.overflow-x-auto { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+.overflow-x-auto::-webkit-scrollbar { height: 8px; }
+.overflow-x-auto::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 8px; }
+.overflow-x-auto::-webkit-scrollbar-track { background: transparent; }
+
+/* Edit / Delete / status actions: pill buttons with a real tap target */
+[data-entry-edit], [data-entry-del],
+[data-chq-edit], [data-chq-del], [data-chq-toggle],
+[data-bc-edit], [data-bc-del], [data-bc-edit-group] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  text-decoration: none !important;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+[data-entry-edit]:hover, [data-chq-edit]:hover, [data-bc-edit]:hover, [data-bc-edit-group]:hover, [data-chq-toggle]:hover {
+  background-color: #f0fdfa;
+}
+[data-entry-del]:hover, [data-chq-del]:hover, [data-bc-del]:hover {
+  background-color: #fff1f2;
+}
+
+/* Negative balances read as negative */
+.is-negative { color: #be123c !important; }
+.kpi-on-dark.is-negative { color: #fda4af !important; }
+
+/* KPI cards lift slightly on hover */
+#view-dashboard div:has(> p[id^="kpi"]:not([id$="Sub"])) {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+@media (hover: hover) {
+  #view-dashboard div:has(> p[id^="kpi"]:not([id$="Sub"])):hover {
+    transform: translateY(-2px);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 16px 32px -16px rgba(15, 61, 58, 0.22);
+  }
+}
+
+/* Toasts slide in */
+#toastContainer > div { animation: toastIn 0.18s ease-out; }
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Clean printouts of the active view (Ctrl/Cmd+P) */
+@media print {
+  @page { margin: 12mm; }
+  html, body { background: #fff !important; background-image: none !important; }
+  header, #syncBanner, #toastContainer, .fixed, button, select, input[type="search"],
+  [id$="Pagination"], canvas { display: none !important; }
+  main { max-width: none !important; padding: 0 !important; }
+  .shadow-soft, .shadow-card, .shadow-sm, .shadow-lg, .shadow-2xl { box-shadow: none !important; }
+  .overflow-x-auto { overflow: visible !important; }
+  table { font-size: 11px; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  .app-view.is-active { animation: none; }
+}
+
+/* Last on purpose: the original app also loads Tailwind after its own styles. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

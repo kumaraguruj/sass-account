@@ -1,0 +1,26 @@
+import { ChequesView } from './ChequesView';
+import { Dashboard } from './Dashboard';
+import { Header } from './Header';
+import { ImportExportView } from './ImportExportView';
+import { LedgerView } from './LedgerView';
+import { Modals, Toasts } from './modals';
+import { SyncBanner } from './SyncBanner';
+
+/** Every screen stays mounted, so its filters survive a change of tab. CSS shows the active one. */
+export function App() {
+  return (
+    <>
+      <Header />
+      <SyncBanner />
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-6">
+        <Dashboard />
+        <LedgerView book="Bank" />
+        <LedgerView book="Cash" />
+        <ChequesView />
+        <ImportExportView />
+      </main>
+      <Modals />
+      <Toasts />
+    </>
+  );
+}

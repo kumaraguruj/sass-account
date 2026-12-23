@@ -1,0 +1,435 @@
+import { isWriteBlocked } from '../config';
+import { diffSyncItems, keepLocalIds, mergeSyncItems, syncKey, type SyncChange } from '../core/merge';
+import { parseBookRows, parseChequeRows, parseCollectionRows } from '../core/parse';
+import { newRowId, SPECIAL, STREET } from '../core/records';
+import { buildTabRanges, INITIAL_LAYOUT, TAB_NAMES, type ValueRange } from '../core/sheetRows';
+import type { AppState, BookCollection, Entry, SheetLayout, SheetRows, SyncBase, SyncItem, SyncTab, TabItems } from '../core/types';
+import { signIn } from '../google/auth';
+import { HttpError, readRanges, readTab, writeRanges } from '../google/sheets';
+import { currentSheetId, getState, hasUnsyncedChanges, update } from '../store/appStore';
+import { getSession, isSignedIn, setSession } from '../store/sessionStore';
+import { isAnyModalOpen, showToast } from '../store/uiStore';
+import { ACTIVITY_TAB, createActivityTab, flushActivityLog, queueActivity } from './activity';
+
+// Two-way sync with the Google Sheet. The sheet is the source of truth: a
+// pull replaces this device's rows, or merges when it has unsaved changes, and
+// a push re-reads every tab, merges, and writes all tabs in one request. The
+// merge itself is in core/merge.ts.
+
+const SYNC_TABS: readonly SyncTab[] = ['bank', 'cash', 'cheques', 'street', 'special'];
+const tabNames = (tabs: SyncTab[], separator: string) => tabs.map(t => TAB_NAMES[t]).join(separator);
+const sleep = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
+const errorText = (err: unknown) => (err instanceof Error ? err.message : '');
+const clockNow = () => new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+/** Tabs the user deleted rows from, or replaced, since the last save. Only these may be written down to zero rows. */
+export const userDeletedFrom: Record<SyncTab, boolean> = { bank: false, cash: false, cheques: false, street: false, special: false };
+
+let layout: SheetLayout = INITIAL_LAYOUT;
+export const getLayout = (): SheetLayout => layout;
+
+// ---- This device's rows, by tab --------------------------------------------
+
+type Items = Partial<{ [T in SyncTab]: TabItems[T][] }>;
+
+function localItems(tab: SyncTab): SyncItem[] {
+  const s = getState();
+  switch (tab) {
+    case 'bank': return s.entries.filter(e => e.book !== 'Cash');
+    case 'cash': return s.entries.filter(e => e.book === 'Cash');
+    case 'cheques': return s.cheques;
+    case 'street': return s.bookCollections.filter(b => b.stream !== SPECIAL);
+    case 'special': return s.bookCollections.filter(b => b.stream === SPECIAL);
+  }
+}
+
+/** The state change that puts new rows in place for the given tabs. */
+function itemsPatch(next: Items): Partial<AppState> {
+  const patch: Partial<AppState> = {};
+  if (next.bank || next.cash) {
+    patch.entries = [...(next.bank ?? localItems('bank') as Entry[]), ...(next.cash ?? localItems('cash') as Entry[])];
+  }
+  if (next.cheques) patch.cheques = next.cheques;
+  if (next.street || next.special) {
+    patch.bookCollections = [
+      ...(next.street ?? localItems('street') as BookCollection[]),
+      ...(next.special ?? localItems('special') as BookCollection[])
+    ];
+  }
+  return patch;
+}
+
+const keysOf = (tab: SyncTab, items: SyncItem[]) => items.map(it => syncKey(tab, it));
+const baseKeys = (tab: SyncTab): string[] | null => {
+  const keys = getState().syncBase?.[tab];
+  return Array.isArray(keys) ? keys : null;
+};
+
+// ---- Reading ---------------------------------------------------------------
+
+type TabRead = { ok: true; rows: SheetRows } | { ok: false; error: unknown };
+interface SheetRead { tabs: Record<SyncTab, TabRead>; saveIds: string[] | null }
+
+// A save reads the sheet, merges, then writes. If another device writes from a
+// read made before our write, our rows vanish although our save succeeded. So
+// every save also writes its id, in the same request, to a list kept in one
+// cell of the Activity Log tab. A later read whose list lacks our id means that
+// our save was overwritten, and it is applied again. A device that saw our save
+// and then deleted a row keeps our id in the list, so deliberate deletes are
+// never undone.
+const SAVE_IDS_RANGE = `'${ACTIVITY_TAB}'!J1`;
+const SAVE_IDS_MAX = 40;
+const OVERLAP_WINDOW_MS = 2 * 60 * 1000;
+let hasSaveIdsCell = true;
+
+const byTab = <T>(fn: (tab: SyncTab, i: number) => T) =>
+  Object.fromEntries(SYNC_TABS.map((t, i) => [t, fn(t, i)])) as Record<SyncTab, T>;
+
+/**
+ * Reads all five tabs. Signed in, this is one request: separate reads every
+ * few seconds exceeded the Sheets per-minute quota. Throws when the session
+ * has expired or the network fails; other failures are reported per tab.
+ */
+async function readSheet(sheetId: string): Promise<SheetRead> {
+  if (isSignedIn()) {
+    const tabRanges = SYNC_TABS.map(t => `'${TAB_NAMES[t]}'`);
+    const fromRanges = (ranges: SheetRows[], saveIds: string[] | null): SheetRead => ({
+      tabs: byTab((_, i) => ({ ok: true, rows: ranges[i] ?? [] })),
+      saveIds
+    });
+    try {
+      if (hasSaveIdsCell) {
+        try {
+          const ranges = await readRanges(sheetId, [...tabRanges, SAVE_IDS_RANGE]);
+          const cell = String(ranges[SYNC_TABS.length]?.[0]?.[0] ?? '');
+          return fromRanges(ranges, cell.split(/\s+/).filter(id => /^s[0-9a-z]+$/.test(id)));
+        } catch (err) {
+          if (!(err instanceof HttpError) || err.status !== 400) throw err;
+          // Most likely the Activity Log tab does not exist yet.
+          hasSaveIdsCell = false;
+        }
+      }
+      return fromRanges(await readRanges(sheetId, tabRanges), null);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status === 401) throw error;
+      // 400: a tab name did not resolve. Read tab by tab instead, so the tabs
+      // that do exist still sync.
+      if (error.status !== 400) return { tabs: byTab(() => ({ ok: false, error })), saveIds: null };
+    }
+  }
+  const settled = await Promise.allSettled(SYNC_TABS.map(t => readTab(sheetId, TAB_NAMES[t])));
+  return {
+    tabs: byTab((_, i): TabRead => {
+      const r = settled[i];
+      return r?.status === 'fulfilled' ? { ok: true, rows: r.value } : { ok: false, error: r?.reason };
+    }),
+    saveIds: null
+  };
+}
+
+/** Turns a tab's rows into records with fresh ids, and remembers the tab's layout and opening balance. */
+function parseTab(tab: SyncTab, rows: SheetRows): SyncItem[] {
+  if (!rows.length) return [];
+  const withNewIds = (items: SyncItem[]) => items.map(it => ({ ...it, id: newRowId() }));
+  switch (tab) {
+    case 'bank':
+    case 'cash': {
+      const parsed = parseBookRows(rows, tab === 'bank' ? 'Bank' : 'Cash');
+      if (parsed.opening > 0) update(tab === 'bank' ? { openingBank: parsed.opening } : { openingCash: parsed.opening });
+      layout = tab === 'bank'
+        ? { ...layout, bankDataStartRow: parsed.dataStartRow }
+        : { ...layout, cashDataStartRow: parsed.dataStartRow, cashHeaderRow: parsed.headerRow, cashHasCategoryHeader: parsed.hasCategoryHeader };
+      return withNewIds(parsed.entries);
+    }
+    case 'cheques': {
+      const parsed = parseChequeRows(rows);
+      layout = { ...layout, chequeDataStartRow: parsed.dataStartRow, chequeHasSNo: parsed.hasSNo };
+      return withNewIds(parsed.items);
+    }
+    case 'street':
+    case 'special': {
+      const parsed = parseCollectionRows(rows, tab === 'special' ? SPECIAL : STREET);
+      layout = { ...layout, [tab]: parsed.layout };
+      return withNewIds(parsed.items);
+    }
+  }
+}
+
+// ---- Overlapping saves -----------------------------------------------------
+
+interface RecentSave { id: string; sheetId: string; at: number; base: SyncBase; deletedFrom: SyncTab[] }
+
+/** Saves still young enough to be overwritten by a slower device. */
+let recentSaves: RecentSave[] = [];
+
+/** After the local cache is cleared: replaying a save without its rows would delete them. */
+export const forgetRecentSaves = (): void => { recentSaves = []; };
+
+/**
+ * Checks recent saves against a fresh read. If one was overwritten, moves the
+ * sync base back to before it, so the normal merge adds and deletes the same
+ * rows again.
+ */
+function rewindOverwrittenSaves(saveIds: string[] | null): void {
+  // No list (signed out, or the cell was cleared): nothing can be concluded.
+  if (!saveIds?.length) return;
+  const now = Date.now();
+  const sheetId = currentSheetId();
+  const isYoung = (s: RecentSave) => now - s.at < OVERLAP_WINDOW_MS;
+  const onThisSheet = recentSaves.filter(s => s.sheetId === sheetId);
+  // An old save may simply have been pushed off the end of a full list.
+  const lost = onThisSheet.filter(s => !saveIds.includes(s.id) && (isYoung(s) || saveIds.length < SAVE_IDS_MAX));
+  recentSaves = onThisSheet.filter(s => saveIds.includes(s.id) && isYoung(s));
+  const oldest = lost[0];
+  if (!oldest) return;
+  lost.forEach(s => s.deletedFrom.forEach(t => { userDeletedFrom[t] = true; }));
+  update({ syncBase: { ...getState().syncBase, ...oldest.base }, hasDirtyLocalChanges: true });
+  console.warn("Another device saved at the same moment; applying this device's last changes again.");
+  showToast('Another device saved at the same moment. Saving your last changes again.', 5000);
+}
+
+// ---- Pull ------------------------------------------------------------------
+
+let lastEmptyReads = '';
+
+/** Loads the sheet. `silent` is for background pulls: they give way to unsaved changes and open forms. */
+export async function pull(silent = false): Promise<void> {
+  const { isPulling, isPushing } = getSession();
+  // Unsaved changes are merged by the push that saves them.
+  if (isPulling || isPushing || (silent && hasUnsyncedChanges())) return;
+  setSession({ isPulling: true });
+  try {
+    const read = await readSheet(currentSheetId());
+    // Something may have been saved, or a form opened, while the read ran.
+    if (silent && (hasUnsyncedChanges() || isAnyModalOpen())) return;
+    applyPull(read, silent);
+  } catch (err) {
+    console.error('pull:', err);
+    if (!silent) showToast(`Sync failed: ${errorText(err) || 'Check network'}`);
+  } finally {
+    setSession({ isPulling: false });
+  }
+}
+
+function applyPull(read: SheetRead, silent: boolean): void {
+  rewindOverwrittenSaves(read.saveIds);
+  const wasDirty = hasUnsyncedChanges();
+  const next: Items = {};
+  const syncBase: SyncBase = { ...getState().syncBase };
+  const emptyReads: SyncTab[] = [];
+  let pulledAny = false;
+
+  for (const tab of SYNC_TABS) {
+    const result = read.tabs[tab];
+    if (!result.ok) {
+      console.warn(`${TAB_NAMES[tab]} read failed; keeping local rows.`, result.error);
+      continue;
+    }
+    pulledAny = true;
+    const remote = parseTab(tab, result.rows);
+    const local = localItems(tab);
+    // An empty read while this device has rows is suspect (the tab was wiped):
+    // keep the rows, so that a push can restore them.
+    if (!remote.length && local.length) {
+      emptyReads.push(tab);
+      continue;
+    }
+    Object.assign(next, { [tab]: wasDirty ? mergeSyncItems(tab, remote, baseKeys(tab), local) : keepLocalIds(tab, remote, local) });
+    syncBase[tab] = keysOf(tab, remote);
+    if (!wasDirty) userDeletedFrom[tab] = false;
+  }
+
+  if (!pulledAny) {
+    if (!silent) showToast('Could not read sheet tabs. Check sharing permissions or sign in with Google.');
+    return;
+  }
+  update({ ...itemsPatch(next), syncBase, lastRefreshed: clockNow() });
+
+  const emptyNames = tabNames(emptyReads, ' & ');
+  const isNewWarning = emptyNames !== lastEmptyReads;
+  lastEmptyReads = emptyNames;
+  if (emptyReads.length && (isNewWarning || !silent)) {
+    showToast(`${emptyNames} looks empty in the sheet. Kept this device's rows: check the sheet, then Push Now to restore them.`, 8000);
+  } else if (!silent && !emptyReads.length) {
+    showToast(wasDirty
+      ? 'Merged latest sheet data with your unsaved changes. Push Now to save them.'
+      : 'Synced latest data from Google Sheet.');
+  }
+  if (wasDirty) scheduleAutoSave('Changes');
+}
+
+// ---- Push ------------------------------------------------------------------
+
+export type PushResult = 'ok' | 'busy' | 'retry' | 'error';
+
+export const signInAndPull = (): void => signIn(() => { void pull(); });
+
+/** Saves this device's changes without overwriting anyone else's. */
+export async function push(): Promise<PushResult> {
+  if (isWriteBlocked(currentSheetId())) {
+    showToast('This preview never writes to the live sheet. Set the ID of a copy under Import / Export to try saving.', 6000);
+    return 'error';
+  }
+  if (!isSignedIn()) {
+    showToast('Sign in with Google first, then push again.');
+    signInAndPull();
+    return 'error';
+  }
+  if (getSession().isPushing) return 'busy';
+  setSession({ isPushing: true });
+  try {
+    for (let waited = 0; getSession().isPulling && waited < 15_000; waited += 200) await sleep(200);
+    return await mergeAndWrite(currentSheetId());
+  } catch (err) {
+    console.error('push:', err);
+    const message = errorText(err) || 'Check permissions';
+    setSession({ lastError: message });
+    showToast(`Push failed: ${message}. Your changes are kept on this device.`, 6000);
+    return /HTTP (429|5\d\d)|Failed to fetch|NetworkError/i.test(message) ? 'retry' : 'error';
+  } finally {
+    setSession({ isPushing: false });
+  }
+}
+
+/** The read a push merges with. Adds the Activity Log tab first if it is missing, since the save ids live there. */
+async function readBeforePush(sheetId: string): Promise<SheetRead> {
+  const read = await readSheet(sheetId);
+  if (hasSaveIdsCell) return read;
+  try {
+    await createActivityTab(sheetId);
+  } catch (err) {
+    console.warn('Saving without overlap protection:', err);
+    return read;
+  }
+  hasSaveIdsCell = true;
+  return readSheet(sheetId);
+}
+
+async function mergeAndWrite(sheetId: string): Promise<PushResult> {
+  const { tabs, saveIds } = await readBeforePush(sheetId);
+  const failed = SYNC_TABS.filter(t => !tabs[t].ok);
+  if (failed.length) {
+    setSession({ lastError: `Couldn't read ${tabNames(failed, ', ')}` });
+    showToast(`Couldn't read ${tabNames(failed, ', ')} first, so nothing was written. Your changes are kept on this device and will be retried.`, 6000);
+    return 'retry';
+  }
+
+  rewindOverwrittenSaves(saveIds);
+  const deletedFrom = SYNC_TABS.filter(t => userDeletedFrom[t]);
+  const baseBefore: SyncBase = {};
+  const next: Items = {};
+  const written: SyncTab[] = [];
+  const skipped: SyncTab[] = [];
+  const changes: SyncChange[] = [];
+  for (const tab of SYNC_TABS) {
+    const result = tabs[tab];
+    const remote = result.ok ? parseTab(tab, result.rows) : [];
+    const local = localItems(tab);
+    // Empty in the sheet but not here, and not deleted by the user: write this
+    // device's rows back.
+    const isWiped = !remote.length && local.length > 0 && !userDeletedFrom[tab];
+    const merged = isWiped ? local : mergeSyncItems(tab, remote, baseKeys(tab), local);
+    if (!merged.length && remote.length && !userDeletedFrom[tab]) {
+      // Never write a tab down to zero rows unless the user deleted them.
+      skipped.push(tab);
+      Object.assign(next, { [tab]: remote });
+      continue;
+    }
+    Object.assign(next, { [tab]: merged });
+    written.push(tab);
+    baseBefore[tab] = keysOf(tab, remote);
+    changes.push(...diffSyncItems(tab, remote, merged));
+  }
+  update(itemsPatch(next));
+
+  // What this push is about to save; edits made while it runs stay unsaved.
+  const snapshot = () => SYNC_TABS.map(t => keysOf(t, localItems(t)).join('\n')).join('\n\n');
+  const pushed = snapshot();
+  const syncedKeys = Object.fromEntries(written.map(t => [t, keysOf(t, localItems(t))])) as SyncBase;
+
+  const data: ValueRange[] = written.flatMap(t => buildTabRanges(t, getState(), layout));
+  if (data.length) {
+    const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    if (saveIds) {
+      const ids = [...saveIds, id].slice(-SAVE_IDS_MAX);
+      data.push({ range: SAVE_IDS_RANGE, majorDimension: 'ROWS', values: [[`saves: ${ids.join(' ')}`]] });
+    }
+    await writeRanges(sheetId, data);
+    if (saveIds) recentSaves.push({ id, sheetId, at: Date.now(), base: baseBefore, deletedFrom });
+  }
+
+  if (written.includes('cash')) layout = { ...layout, cashHasCategoryHeader: true };
+  setSession({ lastSavedAt: Date.now(), lastError: '' });
+  queueActivity(changes);
+  written.forEach(t => { userDeletedFrom[t] = false; });
+  const changedDuringPush = snapshot() !== pushed;
+  update({
+    syncBase: { ...getState().syncBase, ...syncedKeys },
+    lastRefreshed: clockNow(),
+    ...(changedDuringPush ? {} : { hasDirtyLocalChanges: false, hasDirtyBookCollections: false })
+  });
+  if (skipped.length) {
+    showToast(`Saved. Kept ${tabNames(skipped, ' & ')} unchanged in the sheet: this device has no rows for it. Pull to reload.`, 6000);
+  } else {
+    showToast('Saved changes to Google Sheet.');
+  }
+  if (changedDuringPush) scheduleAutoSave('Changes');
+  void flushActivityLog();
+  return 'ok';
+}
+
+// ---- Saving automatically --------------------------------------------------
+
+const AUTO_SAVE_DELAY_MS = 1500;
+const RETRY_STEP_MS = 15_000;
+const MAX_RETRIES = 5;
+let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let isAutoSaving = false;
+let isAutoSaveQueued = false;
+let retries = 0;
+
+/**
+ * Pushes shortly after a change. Rapid entries become one push, and a change
+ * during a running push queues exactly one more.
+ */
+export function scheduleAutoSave(what = 'Entry saved', delay = AUTO_SAVE_DELAY_MS): void {
+  if (!isSignedIn()) {
+    showToast(`${what} on this device. Connect Google to update the sheet.`, 4500);
+    return;
+  }
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => { void autoSave(); }, delay);
+}
+
+async function autoSave(): Promise<void> {
+  if (isAutoSaving) {
+    isAutoSaveQueued = true;
+    return;
+  }
+  if (!hasUnsyncedChanges()) return;
+  isAutoSaving = true;
+  const result = await push();
+  isAutoSaving = false;
+
+  if (result === 'retry' && retries < MAX_RETRIES) {
+    retries++;
+    const delay = RETRY_STEP_MS * retries;
+    setSession({ gaveUp: false, retryAt: Date.now() + delay });
+    scheduleAutoSave('Changes', delay);
+    return;
+  }
+  setSession({ retryAt: 0, gaveUp: result === 'retry' || result === 'error' });
+  if (result === 'ok') retries = 0;
+  if (isAutoSaveQueued || result === 'busy') {
+    isAutoSaveQueued = false;
+    scheduleAutoSave();
+  }
+}
+
+/** "Save now" in the activity panel: starts the retries afresh. */
+export async function saveNow(): Promise<void> {
+  retries = 0;
+  setSession({ gaveUp: false });
+  await autoSave();
+  await flushActivityLog();
+}
