@@ -109,8 +109,8 @@ export function Charts({ entries, totals: t }: { entries: AppState['entries']; t
       <div className="bg-white rounded-2xl border border-stone-200/80 shadow-soft p-5">
         <div className="flex items-start justify-between gap-2 mb-3">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">Expense Breakdown by Category</h2>
-            <p className="text-xs text-slate-500">Top payment categories across BankBook &amp; CashBook</p>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">Payments by Category</h2>
+            <p className="text-xs text-slate-500">Every payment, including transfers and fixed deposits</p>
           </div>
           <span id="catChartTotalBadge" className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 tabular-nums">{money(total)}</span>
         </div>
