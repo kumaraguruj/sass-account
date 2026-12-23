@@ -11,6 +11,7 @@ import { getLayout, pull, push, signInAndPull } from '../sync/engine';
 import { downloadPdf } from './downloadPdf';
 import { exportAllLedgersCsv, exportBackupCsv, exportBookCsv, exportChequesCsv, exportCollectionsCsv } from './exports';
 import { FILTER } from './shared';
+import { YearEndCard } from './YearEndCard';
 
 const MAP_FIELDS: [keyof ColumnMap, string, string][] = [
   ['date', 'mapDate', 'Date Column'],
@@ -128,6 +129,7 @@ export function ImportExportView() {
         </div>
         {showsDiagnostics && <pre id="syncDebugOutput" className="p-4 rounded-xl bg-slate-950 text-emerald-300 text-xs overflow-x-auto">{diagnostics()}</pre>}
       </div>
+      <YearEndCard state={state} />
       <div className="bg-white rounded-2xl border border-stone-200/80 shadow-soft p-5 sm:p-6 space-y-4">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900">Opening Balances (2026)</h2>
