@@ -119,3 +119,25 @@ test('the preview reads the live sheet but never writes to it', () => inWorld({}
   assert.equal(await d.push(), 'ok');
   assert.equal(w.count('Cash Book', 'Trial'), 1);
 }));
+
+test('First and Last jump to the ends of a book and turn off there', () => inWorld({}, async w => {
+  const entries = Array.from({ length: 60 }, (_, i) => ({ id: `p${i}`, date: '2026-05-01', book: 'Cash', type: 'INWARD', particular: `Row ${i + 1}`, category: 'Misc', reference: '', amount: 1 }));
+  for (let i = 0; i < 60; i++) entries.push({ ...entries[i], id: `b${i}`, book: 'Bank' });
+  const d = await w.device({ page: react, signedIn: false, saved: JSON.stringify({ entries, cheques: [], bookCollections: [], openingBank: 0, openingCash: 0, hasDirtyLocalChanges: true }) });
+  for (const book of ['bank', 'cash']) {
+    const el = name => d.doc.getElementById(`${book}${name}`);
+    const click = async name => { el(name).click(); await sleep(20); };
+    const off = () => ['FirstPage', 'PrevPage', 'NextPage', 'LastPage'].map(n => el(n).disabled).join();
+    assert.equal(el('PageLabel').textContent, 'Page 1 of 3');
+    assert.equal(off(), 'true,true,false,false');
+    await click('LastPage');
+    assert.equal(el('PageLabel').textContent, 'Page 3 of 3');
+    assert.match(el('PageInfo').textContent, /51–60 of 60/);
+    assert.equal(off(), 'false,false,true,true');
+    await click('PrevPage');
+    assert.equal(off(), 'false,false,false,false');
+    await click('FirstPage');
+    assert.match(el('PageInfo').textContent, /1–25 of 60/);
+    assert.equal(off(), 'true,true,false,false');
+  }
+}));
