@@ -13,6 +13,8 @@ export interface ConfirmRequest {
   title: string;
   message: string;
   detail: string;
+  /** Label of the button that goes ahead. "Delete" unless given. */
+  action?: string;
   resolve: (ok: boolean) => void;
 }
 
@@ -53,7 +55,7 @@ export function showToast(message: string, duration = 3200): void {
   }, duration);
 }
 
-/** Asks before a delete. Not window.confirm(): some embedded browsers block it. */
+/** Asks before a delete or another step that is hard to undo. Not window.confirm(): some embedded browsers block it. */
 export function confirmDialog(request: Omit<ConfirmRequest, 'resolve'>): Promise<boolean> {
   answerConfirm(false);
   return new Promise(resolve => store.setState({ confirm: { ...request, resolve } }));

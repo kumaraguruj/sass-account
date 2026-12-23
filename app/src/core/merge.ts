@@ -111,6 +111,22 @@ export function keepLocalIds<T extends SyncItem>(tab: SyncTab, remote: T[], loca
   });
 }
 
+/**
+ * What this device changed since its last sync: rows it added, and the keys of
+ * rows it deleted. An edit is one of each. `deleted` is null with no base.
+ */
+export function unsavedChanges<T extends SyncItem>(tab: SyncTab, base: string[] | null, local: T[]): { added: T[]; deleted: string[] | null } {
+  if (base === null) return { added: local, deleted: null };
+  const left = countKeys(base);
+  const added = local.filter(it => {
+    const k = syncKey(tab, it);
+    const n = left.get(k) || 0;
+    if (n > 0) left.set(k, n - 1);
+    return n === 0;
+  });
+  return { added, deleted: Array.from(left).flatMap(([k, n]) => new Array<string>(n).fill(k)) };
+}
+
 export interface SyncChange { tab: SyncTab; action: 'Added' | 'Removed'; item: SyncItem; total: number }
 
 /** Rows a push adds to and removes from one tab (multiset difference by syncKey). */

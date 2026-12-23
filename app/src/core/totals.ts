@@ -2,7 +2,10 @@ import type { AppState, Book, Instrument, LedgerRow } from './types';
 import { comparePeriods, getEntryPeriod, normalizeDateStr, toNum } from './format';
 import { SPECIAL, detectInstrumentType, isBankBookNeftEntry, isBookCollectionHeaderEntry } from './records';
 
-export function computeBookLedger(state: AppState, bookName: Book): LedgerRow[] {
+/** The part of the state that a save writes to the sheet. */
+export type Records = Pick<AppState, 'openingBank' | 'openingCash' | 'entries' | 'cheques' | 'bookCollections'>;
+
+export function computeBookLedger(state: Pick<Records, 'openingBank' | 'openingCash' | 'entries'>, bookName: Book): LedgerRow[] {
   const opening = bookName === 'Cash' ? toNum(state.openingCash) : toNum(state.openingBank);
   const filtered = state.entries
     .filter(e => (e.book === 'Cash' ? 'Cash' : 'Bank') === bookName)

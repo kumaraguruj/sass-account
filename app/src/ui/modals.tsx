@@ -262,7 +262,7 @@ function CollectionForm({ record, group, onSwitch, members }: { record: BookColl
   );
 }
 
-// ---- Delete confirmation ---------------------------------------------------
+// ---- Confirmation ----------------------------------------------------------
 
 /** Moves focus into a window when it opens and back to where it was when it closes. */
 function useFocusOnOpen(ref: RefObject<HTMLElement | null>): void {
@@ -309,9 +309,9 @@ function ConfirmModal({ request }: { request: ConfirmRequest }) {
         }}
       >
         <div className="flex items-start gap-3">
-          <span className="shrink-0 w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
+          <span className={`shrink-0 w-10 h-10 rounded-full ${request.action ? 'bg-teal-50 text-teal-700' : 'bg-rose-50 text-rose-600'} flex items-center justify-center`}>
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3M4 7h16" />
+              <path strokeLinecap="round" strokeLinejoin="round" d={request.action ? 'M9 12l2 2 4-4M21 12a9 9 0 11-18 0 9 9 0 0118 0z' : 'M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3M4 7h16'} />
             </svg>
           </span>
           <div className="min-w-0">
@@ -322,7 +322,7 @@ function ConfirmModal({ request }: { request: ConfirmRequest }) {
         </div>
         <div className="flex justify-end gap-2 pt-1">
           <button ref={cancelRef} id="btnConfirmCancel" type="button" className="min-h-[42px] px-4 py-2 rounded-xl border border-stone-200 text-sm font-medium text-slate-700 hover:bg-stone-50 cursor-pointer transition" onClick={cancelConfirm}>Cancel</button>
-          <button ref={okRef} id="btnConfirmOk" type="button" className="min-h-[42px] px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold shadow-sm cursor-pointer transition" onClick={() => answerConfirm(true)}>Delete</button>
+          <button ref={okRef} id="btnConfirmOk" type="button" className={`min-h-[42px] px-5 py-2 rounded-xl ${request.action ? 'bg-teal-700 hover:bg-teal-800' : 'bg-rose-600 hover:bg-rose-700'} text-white text-sm font-semibold shadow-sm cursor-pointer transition`} onClick={() => answerConfirm(true)}>{request.action ?? 'Delete'}</button>
         </div>
       </div>
     </div>

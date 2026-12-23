@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { formatDisplayDate, plural, todayIso } from '../core/format';
 import { buildYearEnd, type Problem, type ProblemKind } from '../core/yearEnd';
 import type { AppState } from '../core/types';
+import { CloseYear } from './CloseYear';
 import { useMoney } from './shared';
 
 const PROBLEMS: Record<ProblemKind, { title: (count: number) => string; help: string }> = {
@@ -44,12 +45,12 @@ function ProblemItem({ problem: { kind, entries } }: { problem: Problem }) {
   );
 }
 
-/** What the year closes with and what the next one opens with. Read-only: it closes nothing. */
+/** What the year closes with and what the next one opens with, then the step that closes it. */
 export function YearEndCard({ state }: { state: AppState }) {
   const money = useMoney();
-  const { entries, cheques, openingBank, openingCash } = state;
+  const { entries, cheques, openingBank, openingCash, booksStart } = state;
   const today = todayIso();
-  const y = useMemo(() => buildYearEnd({ entries, cheques, openingBank, openingCash }, today), [entries, cheques, openingBank, openingCash, today]);
+  const y = useMemo(() => buildYearEnd({ entries, cheques, openingBank, openingCash, booksStart }, today), [entries, cheques, openingBank, openingCash, booksStart, today]);
   const { placed, matured } = y.fixedDeposits;
   const balances: [id: string, label: string, amount: number][] = [
     ['yearEndBank', 'Bank', y.closing.bank], ['yearEndCash', 'Cash', y.closing.cash]
@@ -57,9 +58,9 @@ export function YearEndCard({ state }: { state: AppState }) {
   return (
     <section id="yearEndCard" aria-labelledby="yearEndTitle" className="bg-white rounded-2xl border border-stone-200/80 shadow-soft p-5 sm:p-6 space-y-4">
       <div>
-        <h2 id="yearEndTitle" className="text-lg sm:text-xl font-bold text-slate-900">Year-end check, {y.year.label}</h2>
+        <h2 id="yearEndTitle" className="text-lg sm:text-xl font-bold text-slate-900">Year-end closing, {y.year.label}</h2>
         <p className="text-xs sm:text-sm text-slate-600 max-w-prose">
-          {formatDisplayDate(y.year.start)} to {formatDisplayDate(y.year.end)}. {y.isOver ? 'The year is over.' : 'The year is still running, so these figures will change.'} This page only checks. It does not close the year or change any entry.
+          {formatDisplayDate(y.year.start)} to {formatDisplayDate(y.year.end)}. {y.isOver ? 'The year is over.' : 'The year is still running, so these figures will change.'}
         </p>
       </div>
       {entries.length ? (
@@ -102,6 +103,7 @@ export function YearEndCard({ state }: { state: AppState }) {
           </div>
         </>
       ) : <p className="py-4 text-sm text-slate-500">Add an entry, or connect your sheet, to check the year here.</p>}
+      <CloseYear state={state} yearEnd={y} />
     </section>
   );
 }

@@ -15,7 +15,7 @@ const kinds = (y: ReturnType<typeof check>) => y.problems.map(p => p.kind);
 
 describe('the financial year', () => {
   it('runs from April to March', () => {
-    expect(financialYear(2026)).toEqual({ label: '2026-27', start: '2026-04-01', end: '2027-03-31', nextStart: '2027-04-01' });
+    expect(financialYear(2026)).toEqual({ startYear: 2026, label: '2026-27', start: '2026-04-01', end: '2027-03-31', nextStart: '2027-04-01' });
     expect(financialYear(2099).label).toBe('2099-00');
   });
   it.each([['2026-04-01', '2026-27'], ['2027-03-31', '2026-27'], ['2026-03-31', '2025-26']])('%s is in %s', (date, label) => {
@@ -27,6 +27,9 @@ describe('the financial year', () => {
   });
   it('comes from today when there are no entries', () => {
     expect(check([], {}, '2027-02-01').year.label).toBe('2026-27');
+  });
+  it('comes from the Opening Balance row when that has a date', () => {
+    expect(buildYearEnd({ openingBank: 0, openingCash: 0, cheques: [], entries: [], booksStart: '2027-04-01' }, '2026-12-23').year.label).toBe('2027-28');
   });
   it('is over from 1 April', () => {
     const entries = [row('Bank', 'INWARD', 'Arun K', 1)];
