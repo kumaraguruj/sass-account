@@ -6,13 +6,14 @@ import { openModal, toggleBanner, useUi } from '../store/uiStore';
 import { pull } from '../sync/engine';
 import { ConnectionAlert } from './ConnectionAlert';
 import { booksYear } from './exports';
+import { useHub } from './useHub';
 import { useSyncStatus, type SyncStatus } from '../sync/status';
 
 const CURRENCIES: [Currency, string][] = [['INR', '₹ INR'], ['USD', '$ USD'], ['EUR', '€ EUR']];
-/** Phones show the short name, so that all five tabs fit. */
+/** Phones show the short name, so that the tabs fit. */
 const TABS: [key: ViewKey, name: string, shortName: string][] = [
-  ['dashboard', 'Executive Dashboard', 'Dashboard'], ['bankbook', 'BankBook', 'BankBook'], ['cashbook', 'CashBook', 'CashBook'],
-  ['cheques', 'Cheque Tracker', 'Cheques'], ['import-export', 'Import / Export CSV', 'Import']
+  ['dashboard', 'Executive Dashboard', 'Dashboard'], ['bankbook', 'BankBook', 'Bank'], ['cashbook', 'CashBook', 'Cash'],
+  ['cheques', 'Cheque Tracker', 'Cheques'], ['hub', 'Predictive Hub', 'Hub'], ['import-export', 'Import / Export CSV', 'Import']
 ];
 const TONES: Record<SyncStatus['tone'], string> = {
   idle: 'bg-white/10 border-white/15 text-teal-100',
@@ -25,6 +26,14 @@ const TONES: Record<SyncStatus['tone'], string> = {
 function SyncIcon({ size }: { size: string }) {
   const isPulling = useSession(s => s.isPulling);
   return <span className={`sync-icon inline-block ${size} leading-none${isPulling ? ' animate-spin' : ''}`}>↻</span>;
+}
+
+/** How many findings need a look. Tidying up is not counted, so the number can reach zero. */
+function HubCount({ isActive }: { isActive: boolean }) {
+  const { fix, check } = useHub().counts;
+  const count = fix + check;
+  if (!count) return null;
+  return <span id="hubCount" className={`ml-1 sm:ml-1.5 inline-block min-w-[18px] px-1 rounded-full text-center text-[11px] leading-[18px] font-bold tabular-nums ${isActive ? 'bg-amber-100 text-amber-950' : 'bg-amber-400 text-slate-950'}`}>{count}<span className="sr-only"> to look at</span></span>;
 }
 
 function Chevron({ isDown }: { isDown: boolean }) {
@@ -86,11 +95,12 @@ export function Header() {
                   data-nav={key}
                   type="button"
                   aria-current={view === key ? 'page' : undefined}
-                  className={`nav-tab grow sm:grow-0 shrink-0 min-h-[40px] sm:min-h-[36px] px-2 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer transition ${view === key ? 'font-semibold bg-white text-teal-950 shadow-sm' : 'font-medium text-teal-100/90 hover:bg-white/10'}`}
+                  className={`nav-tab grow sm:grow-0 shrink-0 min-h-[40px] sm:min-h-[36px] px-1.5 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer transition ${view === key ? 'font-semibold bg-white text-teal-950 shadow-sm' : 'font-medium text-teal-100/90 hover:bg-white/10'}`}
                   onClick={() => update({ activeView: key })}
                 >
                   <span className="sm:hidden">{shortName}</span>
                   <span className="hidden sm:inline">{name}</span>
+                  {key === 'hub' && <HubCount isActive={view === key} />}
                 </button>
               ))}
           </div>

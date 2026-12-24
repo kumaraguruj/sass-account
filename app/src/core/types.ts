@@ -4,7 +4,7 @@ export type InstrumentType = 'Cheque' | 'NEFT';
 export type Stream = 'Street Collection' | 'Special Book Collection';
 export type Currency = 'INR' | 'USD' | 'EUR';
 export type BookGroupMode = 'type_book_resp' | 'type_resp';
-export type ViewKey = 'dashboard' | 'bankbook' | 'cashbook' | 'cheques' | 'import-export';
+export type ViewKey = 'dashboard' | 'bankbook' | 'cashbook' | 'cheques' | 'hub' | 'import-export';
 /** The five sheet tabs that the app syncs. */
 export type SyncTab = 'bank' | 'cash' | 'cheques' | 'street' | 'special';
 
