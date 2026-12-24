@@ -18,6 +18,7 @@ export const WAS_SIGNED_IN_KEY = key('sass_was_signed_in_v1');
 export const ACTIVITY_QUEUE_KEY = key('sass_activity_queue_v1');
 export const ACTIVITY_RECENT_KEY = key('sass_activity_recent_v1');
 export const DEVICE_NAME_KEY = key('sass_device_name_v1');
+export const HUB_HIDDEN_KEY = key('sass_hub_hidden_v1');
 
 /** The preview may read the live sheet but must never write to it. */
 export const isWriteBlocked = (sheetId: string): boolean => IS_PREVIEW && sheetId.includes(LIVE_SHEET_ID);

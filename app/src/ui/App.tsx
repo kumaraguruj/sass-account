@@ -1,6 +1,7 @@
 import { ChequesView } from './ChequesView';
 import { Dashboard } from './Dashboard';
 import { Header } from './Header';
+import { HubView } from './HubView';
 import { ImportExportView } from './ImportExportView';
 import { LedgerView } from './LedgerView';
 import { Modals, Toasts } from './modals';
@@ -17,6 +18,7 @@ export function App() {
         <LedgerView book="Bank" />
         <LedgerView book="Cash" />
         <ChequesView />
+        <HubView />
         <ImportExportView />
       </main>
       <Modals />

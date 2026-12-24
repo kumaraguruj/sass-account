@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { normalizeDateStr, plural, toNum, todayIso } from '../core/format';
+import type { ChequeDraft, EntryDraft } from '../core/hub';
 import { asStream, getAllCategories, SPECIAL, STREET } from '../core/records';
 import type { Book, BookCollection, Cheque, Entry, InstrumentType, Stream } from '../core/types';
 import { recordContra, saveCheque, saveCollection, saveEntry, type ContraDirection } from '../store/actions';
@@ -90,11 +91,16 @@ function FormModal({ id, title, titleId, width, closeId, cancelId, cancelLabel, 
   );
 }
 
+const SuggestionNote = () => (
+  <p id="suggestionNote" className="rounded-xl bg-teal-50 border border-teal-200/80 px-3.5 py-2.5 text-xs sm:text-sm text-teal-950">Filled in by the Predictive Hub. Check it against your records before you save.</p>
+);
+
 const MONEY_INPUT = { type: 'number', step: '0.01', min: '0.01', required: true } as const;
 
 // ---- Ledger entry ----------------------------------------------------------
 
-function EntryModal({ entry, book }: { entry: Entry | null; book: Book }) {
+function EntryModal({ entry, book, draft }: { entry: Entry | null; book: Book; draft?: EntryDraft }) {
+  const start: EntryDraft = { ...entry, ...draft };
   const state = useAppState(s => s);
   const amountRef = useRef<HTMLInputElement>(null);
   useEffect(() => { amountRef.current?.focus(); }, []);
@@ -110,7 +116,7 @@ function EntryModal({ entry, book }: { entry: Entry | null; book: Book }) {
       category: get('entryCategory'),
       reference: get('entryRef')
     });
-    if (entry) {
+    if (entry || draft) {
       closeModal();
       return;
     }
@@ -121,20 +127,21 @@ function EntryModal({ entry, book }: { entry: Entry | null; book: Book }) {
 
   return (
     <FormModal id="entryModal" titleId="entryModalTitle" title={entry ? 'Edit Ledger Entry' : 'Add Ledger Entry'} width="max-w-lg" formId="entryForm" closeId="btnCloseEntryModal" cancelId="btnCancelEntryModal" cancelLabel="Close" submitLabel="Save Entry" onSubmit={submit}>
+      {draft && <SuggestionNote />}
       <Pair>
-        <SelectField id="entryBook" label="Ledger Book" options={[['Bank', 'BankBook'], ['Cash', 'CashBook']]} defaultValue={entry ? (entry.book === 'Cash' ? 'Cash' : 'Bank') : book} />
-        <SelectField id="entryType" label="Transaction Type" options={[['INWARD', 'Receipt / Inward (+)'], ['OUTWARD', 'Payment / Outward (-)']]} defaultValue={entry?.type ?? 'OUTWARD'} />
+        <SelectField id="entryBook" label="Ledger Book" options={[['Bank', 'BankBook'], ['Cash', 'CashBook']]} defaultValue={(start.book ?? book) === 'Cash' ? 'Cash' : 'Bank'} />
+        <SelectField id="entryType" label="Transaction Type" options={[['INWARD', 'Receipt / Inward (+)'], ['OUTWARD', 'Payment / Outward (-)']]} defaultValue={start.type ?? 'OUTWARD'} />
       </Pair>
       <Pair>
-        <Field id="entryDate" label="Date" type="date" required defaultValue={normalizeDateStr(entry?.date) || todayIso()} />
-        <Field id="entryAmount" label="Amount" {...MONEY_INPUT} inputRef={amountRef} defaultValue={entry ? toNum(entry.amount) : ''} />
+        <Field id="entryDate" label="Date" type="date" required defaultValue={normalizeDateStr(start.date) || todayIso()} />
+        <Field id="entryAmount" label="Amount" {...MONEY_INPUT} inputRef={amountRef} defaultValue={toNum(start.amount) || ''} />
       </Pair>
-      <Field id="entryParticular" label="Particular" required placeholder="e.g., Annadhanam Seva / NEFT Vendor Payment" defaultValue={entry?.particular} />
+      <Field id="entryParticular" label="Particular" required placeholder="e.g., Annadhanam Seva / NEFT Vendor Payment" defaultValue={start.particular} />
       <Pair>
-        <Field id="entryCategory" label="Category" list="categoryOptions" placeholder="e.g., Seva, NEFT, Expenses" defaultValue={entry?.category}>
+        <Field id="entryCategory" label="Category" list="categoryOptions" placeholder="e.g., Seva, NEFT, Expenses" defaultValue={start.category}>
           <datalist id="categoryOptions">{getAllCategories(state).map(c => <option key={c} value={c} />)}</datalist>
         </Field>
-        <Field id="entryRef" label="Voucher / Reference" placeholder="Voucher / NEFT UTR / Ref #" defaultValue={entry?.reference} />
+        <Field id="entryRef" label="Voucher / Reference" placeholder="Voucher / NEFT UTR / Ref #" defaultValue={start.reference} />
       </Pair>
     </FormModal>
   );
@@ -162,8 +169,9 @@ function ContraModal() {
 
 // ---- Cheque / NEFT ---------------------------------------------------------
 
-function ChequeModal({ record }: { record: Cheque | null }) {
-  const [type, setType] = useState<InstrumentType>(record?.type === 'NEFT' ? 'NEFT' : 'Cheque');
+function ChequeModal({ record, draft }: { record: Cheque | null; draft?: ChequeDraft }) {
+  const start: ChequeDraft = { ...record, ...draft };
+  const [type, setType] = useState<InstrumentType>(start.type === 'NEFT' ? 'NEFT' : 'Cheque');
   const isNeft = type === 'NEFT';
   const submit = (e: FormEvent<HTMLFormElement>) => {
     const get = readForm(e);
@@ -181,19 +189,20 @@ function ChequeModal({ record }: { record: Cheque | null }) {
   };
   return (
     <FormModal id="chequeModal" titleId="chequeModalTitle" title={record ? 'Edit Cheque / NEFT' : 'Issue Cheque / NEFT'} width="max-w-lg" formId="chequeForm" closeId="btnCloseChequeModal" cancelId="btnCancelChequeModal" cancelLabel="Cancel" submitLabel="Save Record" onSubmit={submit}>
+      {draft && <SuggestionNote />}
       <Toggle<InstrumentType> label="Transaction Type" group="Transaction Type" options={[['Cheque', 'Cheque'], ['NEFT', 'NEFT Transfer']]} value={type} onPick={setType} />
       <Pair>
-        <Field id="chequeDate" labelId="chequeDateLabel" label={isNeft ? 'Transfer Date' : 'Issue Date'} type="date" required defaultValue={normalizeDateStr(record?.issuedDate) || todayIso()} />
-        <Field id="chequeNo" labelId="chequeNoLabel" label={isNeft ? 'NEFT / UTR Ref #' : 'Cheque Number'} required placeholder={isNeft ? 'e.g., NEFT UTR / Ref #' : 'e.g., 649580'} defaultValue={record?.chequeNumber} />
+        <Field id="chequeDate" labelId="chequeDateLabel" label={isNeft ? 'Transfer Date' : 'Issue Date'} type="date" required defaultValue={normalizeDateStr(start.issuedDate) || todayIso()} />
+        <Field id="chequeNo" labelId="chequeNoLabel" label={isNeft ? 'NEFT / UTR Ref #' : 'Cheque Number'} required placeholder={isNeft ? 'e.g., NEFT UTR / Ref #' : 'e.g., 649580'} defaultValue={start.chequeNumber} />
       </Pair>
       <Pair>
-        <Field id="chequePayee" label="Payee / Beneficiary Name" required placeholder="Payee or beneficiary name" defaultValue={record?.payee} />
-        <Field id="chequeAmount" label="Amount" {...MONEY_INPUT} defaultValue={record ? toNum(record.amount) : ''} />
+        <Field id="chequePayee" label="Payee / Beneficiary Name" required placeholder="Payee or beneficiary name" defaultValue={start.payee} />
+        <Field id="chequeAmount" label="Amount" {...MONEY_INPUT} defaultValue={toNum(start.amount) || ''} />
       </Pair>
-      <Field id="chequePurpose" label="Remarks / Purpose" placeholder="e.g., Pandal, Flowers, Vendor NEFT" defaultValue={record?.purpose} />
+      <Field id="chequePurpose" label="Remarks / Purpose" placeholder="e.g., Pandal, Flowers, Vendor NEFT" defaultValue={start.purpose} />
       <Pair>
-        <SelectField id="chequeStatus" label="Status" options={[['Pending', 'Pending'], ['Cleared', 'Cleared']]} defaultValue={record?.status ?? 'Pending'} />
-        <Field id="chequeClearedDate" label="Cleared Date" type="date" defaultValue={normalizeDateStr(record?.clearedDate)} />
+        <SelectField id="chequeStatus" label="Status" options={[['Pending', 'Pending'], ['Cleared', 'Cleared']]} defaultValue={start.status ?? 'Pending'} />
+        <Field id="chequeClearedDate" label="Cleared Date" type="date" defaultValue={normalizeDateStr(start.clearedDate)} />
       </Pair>
     </FormModal>
   );
@@ -413,9 +422,9 @@ export function Modals() {
   const confirm = useUi(s => s.confirm);
   return (
     <>
-      {modal?.kind === 'entry' && <EntryModal entry={modal.entry} book={modal.book} />}
+      {modal?.kind === 'entry' && <EntryModal entry={modal.entry} book={modal.book} draft={modal.draft} />}
       {modal?.kind === 'contra' && <ContraModal />}
-      {modal?.kind === 'cheque' && <ChequeModal record={modal.record} />}
+      {modal?.kind === 'cheque' && <ChequeModal record={modal.record} draft={modal.draft} />}
       {modal?.kind === 'collection' && <CollectionModal records={modal.records} />}
       {modal?.kind === 'activity' && <ActivityModal />}
       {confirm && <ConfirmModal request={confirm} />}
