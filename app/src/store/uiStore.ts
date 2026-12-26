@@ -3,7 +3,7 @@ import { createStore } from 'zustand/vanilla';
 import type { ChequeDraft, EntryDraft } from '../core/hub';
 import type { Book, BookCollection, Cheque, Entry } from '../core/types';
 
-/** A `draft` is a suggestion from the Predictive Hub. It fills the form in, over the record's own values. */
+/** A `draft` is a suggestion from the Predictive Hub or the bank reconciliation. It fills the form in, over the record's own values. */
 export type Modal =
   | { kind: 'entry'; entry: Entry | null; book: Book; draft?: EntryDraft }
   | { kind: 'contra' }

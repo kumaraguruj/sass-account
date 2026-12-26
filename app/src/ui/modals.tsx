@@ -92,7 +92,7 @@ function FormModal({ id, title, titleId, width, closeId, cancelId, cancelLabel, 
 }
 
 const SuggestionNote = () => (
-  <p id="suggestionNote" className="rounded-xl bg-teal-50 border border-teal-200/80 px-3.5 py-2.5 text-xs sm:text-sm text-teal-950">Filled in by the Predictive Hub. Check it against your records before you save.</p>
+  <p id="suggestionNote" className="rounded-xl bg-teal-50 border border-teal-200/80 px-3.5 py-2.5 text-xs sm:text-sm text-teal-950">Filled in for you. Check it against your records before you save.</p>
 );
 
 const MONEY_INPUT = { type: 'number', step: '0.01', min: '0.01', required: true } as const;

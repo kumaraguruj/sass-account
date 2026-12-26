@@ -273,7 +273,7 @@ export async function moveToSheet(sheetId: string, unsaved?: Unsaved): Promise<v
   update({
     sheetId,
     entries: unsaved?.entries ?? [], cheques: unsaved?.cheques ?? [], bookCollections: unsaved?.bookCollections ?? [],
-    openingBank: 0, openingCash: 0, booksStart: '',
+    openingBank: 0, openingCash: 0, booksStart: '', bankCheck: undefined,
     syncBase: unsaved?.deleted ?? {}, pendingSave: undefined, heldForNextYear: undefined,
     hasDirtyLocalChanges: isDirty, hasDirtyBookCollections: isDirty
   });
