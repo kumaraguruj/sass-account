@@ -1,6 +1,7 @@
 import { BACKUP_HEADERS, buildBackupRows } from '../core/backup';
 import { downloadCsvFile } from '../core/csv';
 import { toNum, todayIso } from '../core/format';
+import { reconciliationRows, type Reconciliation } from '../core/reconcile';
 import { buildStatement, statementCells } from '../core/statement';
 import { computeBookLedger, computeCategoryReport, getCombinedChequeTrackerRecords, type CategoryFilter } from '../core/totals';
 import type { AppState, Book } from '../core/types';
@@ -29,6 +30,11 @@ export function exportChequesCsv(): void {
     `Cheques_NEFT_${booksYear()}.csv`
   );
   showToast('Cheques & NEFT CSV exported.');
+}
+
+export function exportReconciliationCsv(r: Reconciliation): void {
+  downloadCsvFile(['Item', 'Payee', 'Date', 'Cleared Date', 'Amount'], reconciliationRows(r), `Bank_Reconciliation_${r.asOn}.csv`);
+  showToast('Bank reconciliation CSV exported.');
 }
 
 export function exportCollectionsCsv(): void {

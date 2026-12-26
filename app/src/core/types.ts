@@ -94,6 +94,8 @@ export interface AppState {
   pendingSave?: PendingSave;
   /** Date of the sheet's Opening Balance row, which says what year the books are for. */
   booksStart?: string;
+  /** What the user last typed in the bank reconciliation. Kept on this device only. */
+  bankCheck?: { date: string; balance: number | null };
   /** Unsaved records for the next year, held while a closed year's other changes are saved. See sync/yearSwitch.ts. */
   heldForNextYear?: Unsaved;
 }

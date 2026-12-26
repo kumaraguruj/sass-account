@@ -6,6 +6,7 @@ import { deleteCheque, toggleChequeCleared } from '../store/actions';
 import { getState, update, useAppState } from '../store/appStore';
 import { openModal } from '../store/uiStore';
 import { exportChequesCsv } from './exports';
+import { ReconcileCard } from './ReconcileCard';
 import { EmptyCards, EmptyRow, FILTER, PeriodSelect, RowAction, statusBadge, TableHead, typeBadge, useMoney, validOption } from './shared';
 
 const STATUS_PILLS = [['ALL', 'All'], ['Pending', 'Pending'], ['Cleared', 'Cleared']] as const;
@@ -55,6 +56,7 @@ export function ChequesView() {
 
   return (
     <section id="view-cheques" className={`app-view space-y-4 sm:space-y-5${state.activeView === 'cheques' ? ' is-active' : ''}`}>
+      <ReconcileCard state={state} />
       <div className="bg-white rounded-2xl border border-stone-200/80 shadow-soft p-4 sm:p-6 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-xl border border-stone-200/80 bg-stone-50/80 px-4 py-3.5">

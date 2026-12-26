@@ -10,7 +10,7 @@
     "build:test": "vite build app --mode test && cross-env VITE_PREVIEW=true vite build app --mode test --outDir dist-test/preview --emptyOutDir",
     "typecheck": "tsc -p app",
     "test:legacy": "node --test tests/sync.test.js",
-    "test:react": "npm run build && npm run build:test && node --test tests/react.test.js tests/newYear.test.js tests/connection.test.js tests/hub.test.js tests/site.test.js && cross-env APP_HTML=app/dist-test/index.html node --test tests/sync.test.js",
+    "test:react": "npm run build && npm run build:test && node --test tests/react.test.js tests/newYear.test.js tests/connection.test.js tests/hub.test.js tests/reconcile.test.js tests/site.test.js && cross-env APP_HTML=app/dist-test/index.html node --test tests/sync.test.js",
     "test:unit": "vitest run --root app",
     "test": "npm run typecheck && npm run test:unit && npm run test:legacy && npm run test:react"
   },

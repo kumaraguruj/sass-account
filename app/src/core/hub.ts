@@ -85,7 +85,7 @@ const groupBy = <T>(list: T[], keyOf: (item: T) => string): Map<string, T[]> => 
 const NO_REFERENCE = /^(?:|-|tbd|na|n\/a|nil|none|contra|self)$/;
 const referenceOf = (e: Entry) => (NO_REFERENCE.test(words(e.reference)) ? '' : words(e.reference));
 /** Indian cheque numbers have six digits. */
-const chequeNumberIn = (e: Entry): string => String(e.reference ?? '').match(/\b\d{6}\b/)?.[0] ?? '';
+export const chequeNumberIn = (e: Entry): string => String(e.reference ?? '').match(/\b\d{6}\b/)?.[0] ?? '';
 
 // ---- Transfers -------------------------------------------------------------
 
@@ -163,7 +163,7 @@ const closingOf = (input: HubInput, book: Book): number =>
 const plainNumber = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^0+/, '');
 
 /** Pairs each tracker record with its BankBook payment: by number first, then by amount and date. */
-function matchCheques(cheques: Cheque[], entries: Entry[]) {
+export function matchCheques(cheques: Cheque[], entries: Entry[]) {
   const payments = entries.filter(e => bookOf(e) === 'Bank' && e.type === 'OUTWARD');
   const pairs = new Map<Cheque, Entry>();
   const used = new Set<Entry>();
@@ -183,6 +183,13 @@ function matchCheques(cheques: Cheque[], entries: Entry[]) {
       && [c.issuedDate, c.clearedDate].some(d => isWithin(d, e.date, CHEQUE_MATCH_DAYS))));
   }
   return { pairs, unmatchedPayments: payments.filter(e => !used.has(e)) };
+}
+
+/** The tracker record that a cheque payment in BankBook should have. */
+export function trackerRecordFor(e: Entry): ChequeDraft {
+  const date = isoDate(e.date);
+  const payee = classifyEntry(e) === 'transfer' ? 'Self' : e.particular;
+  return { type: 'Cheque', issuedDate: date, chequeNumber: chequeNumberIn(e), payee, purpose: e.category, amount: toNum(e.amount), status: 'Cleared', clearedDate: date };
 }
 
 // ---- Categories ------------------------------------------------------------
@@ -450,12 +457,11 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       id: 'chequeNotTracked', level: 'check', title: 'Cheque payments missing from the tracker',
       rule: 'Every cheque that BankBook shows is also in the cheque tracker.',
       items: (cheques.length ? unmatchedPayments : []).filter(e => chequeNumberIn(e) && !isBankBookNeftEntry(e)).map((e): HubItem => {
-        const date = isoDate(e.date);
-        const payee = classifyEntry(e) === 'transfer' ? 'Self' : e.particular;
+        const draft = trackerRecordFor(e);
         return {
           key: entryKey(e), title: heading(e), detail: line(e),
-          suggestion: `Tracker record: cheque ${chequeNumberIn(e)} to ${payee}, cleared ${day(e.date)}`,
-          fixes: [{ kind: 'addCheque', label: 'Add to tracker', draft: { type: 'Cheque', issuedDate: date, chequeNumber: chequeNumberIn(e), payee, purpose: e.category, amount: toNum(e.amount), status: 'Cleared', clearedDate: date } }]
+          suggestion: `Tracker record: cheque ${draft.chequeNumber} to ${draft.payee}, cleared ${day(e.date)}`,
+          fixes: [{ kind: 'addCheque', label: 'Add to tracker', draft }]
         };
       })
     },
