@@ -23,7 +23,24 @@ async function inWorld(opts, fn) {
 }
 const $ = (d, id) => d.doc.getElementById(id);
 const text = (d, id) => $(d, id)?.textContent ?? '';
-const click = async (d, id) => { $(d, id).click(); await sleep(60); };
+/** The screen follows reads and writes that take longer on a busy computer, so tests wait for what they expect. */
+async function until(check, what) {
+  for (let i = 0; i < 500; i++) {
+    if (check()) return;
+    await sleep(20);
+  }
+  assert.fail(`timed out: ${what}`);
+}
+const click = async (d, id) => {
+  await until(() => $(d, id) && !$(d, id).disabled, id);
+  $(d, id).click();
+  await sleep(30);
+};
+/** Saves the form and waits until the report has taken its place. */
+const save = async d => {
+  await click(d, 'btnProjectionSave');
+  await until(() => $(d, 'projectionReport'), 'the report after saving');
+};
 const set = async (d, el, value) => {
   const win = d.doc.defaultView;
   const proto = el.tagName === 'SELECT' ? win.HTMLSelectElement : win.HTMLInputElement;
@@ -43,7 +60,7 @@ test('starts from the list in the sheet, saves to its own tab, and reports again
   await set(d, field(d, 0, 'amount'), '3,000');
   assert.match(text(d, 'projectionDraftTotal'), /3,800/);
   assert.equal(w.sheet[TAB], undefined, 'nothing is written before saving');
-  await click(d, 'btnProjectionSave');
+  await save(d);
   assert.deepEqual(saved(w), ['Expense|Projected|Last year projected|Last year paid|Also counts|Year: 2026-27', 'Pandal|3000|3000|3500', 'Flower|800|800']);
   const { [TAB]: _tab, ...rest } = w.sheet;
   assert.deepEqual(rest, books, 'no other tab changes, the user\'s own list included');
@@ -55,28 +72,28 @@ test('starts from the list in the sheet, saves to its own tab, and reports again
   assert.match(text(d, 'projectionOthersTitle'), /1,025/);
 
   await set(d, d.doc.querySelector('#projectionOthers [data-projection-move]'), '0');
-  assert.match(row(d, 'Pandal'), /1,700 over/);
+  await until(() => /1,700 over/.test(row(d, 'Pandal')), 'the payment under Pandal');
   assert.match(saved(w)[1], /Stage hire/);
 
   const other = await w.device({ page: react });
-  assert.match(row(other, 'Pandal'), /1,700 over/, 'another device shows the same');
+  await until(() => /1,700 over/.test(row(other, 'Pandal')), 'the same on another device');
 }));
 
 test('asks before replacing a change made on another device', () => inWorld({}, async w => {
   const a = await w.device({ page: react });
   await click(a, 'btnProjectionOwn');
-  await click(a, 'btnProjectionSave');
+  await save(a);
   const b = await w.device({ page: react });
   for (const [d, amount] of [[a, '10'], [b, '20']]) {
     await click(d, 'btnProjectionEdit');
     await set(d, field(d, 1, 'amount'), amount);
   }
-  await click(a, 'btnProjectionSave');
+  await save(a);
   await click(b, 'btnProjectionSave');
-  assert.ok($(b, 'btnConfirmOk'), 'the question is shown');
+  await until(() => $(b, 'btnConfirmOk'), 'the question');
   assert.match(saved(w)[2], /Flower\|10/);
   await click(b, 'btnConfirmOk');
-  assert.match(saved(w)[2], /Flower\|20/);
+  await until(() => /Flower\|20/.test(saved(w)[2]), 'the replaced projection');
 }));
 
 test('unsaved typing survives a reload, and a bad list is not saved', () => inWorld({}, async w => {
@@ -92,7 +109,7 @@ test('unsaved typing survives a reload, and a bad list is not saved', () => inWo
 
 test('leaves a rearranged tab alone', () => inWorld({ tabs: { [TAB]: [['My notes'], ['Pandal', '5']] } }, async w => {
   const d = await w.device({ page: react });
-  assert.ok($(d, 'projectionUnreadable'));
+  await until(() => $(d, 'projectionUnreadable'), 'the explanation');
   assert.deepEqual(saved(w), ['My notes', 'Pandal|5']);
 }));
 
@@ -107,16 +124,14 @@ test('the preview never writes a projection to the live sheet', () => inWorld({}
 test('closing the year carries the list over with what was projected and paid', () => inWorld({ today: '2027-04-02' }, async w => {
   const d = await w.device({ page: react });
   await click(d, 'btnProjectionOwn');
-  await click(d, 'btnProjectionSave');
+  await save(d);
   const old = saved(w);
   w.others[COPY] = clone(w.sheet);
   const done = d.openNewYear(COPY);
-  for (let i = 0; i < 100 && !$(d, 'btnConfirmOk'); i++) await sleep(20);
-  $(d, 'btnConfirmOk').click();
+  await click(d, 'btnConfirmOk');
   assert.equal(await done, null);
   assert.deepEqual(w.others[COPY][TAB].map(r => r.join('|')), ['Expense|Projected|Last year projected|Last year paid|Also counts|Year: 2027-28', 'Pandal||3500|4000', 'Flower||800|0']);
   assert.deepEqual(saved(w), old, 'the closed year keeps its projection');
-  await sleep(100);
   await click(d, 'btnProjectionEarlier');
   assert.equal(field(d, 0, 'amount').value, '');
   assert.match($(d, 'projectionForm').textContent, /paid ₹4,000/);
