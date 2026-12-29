@@ -1,9 +1,8 @@
-import { formatDisplayDate, plural } from '../core/format';
-import type { Check, Fix, Forecast, HubItem, Level } from '../core/hub';
-import { deleteEntry } from '../store/actions';
-import { getState, update, useAppState } from '../store/appStore';
-import { setFindingHidden } from '../store/hubStore';
-import { openModal, showToast } from '../store/uiStore';
+import { formatClock, formatDisplayDate, plural } from '../core/format';
+import type { Check, Forecast, HubItem, Level } from '../core/hub';
+import { useAppState } from '../store/appStore';
+import { setFindingHidden, useHubState } from '../store/hubStore';
+import { applyFix } from './applyFix';
 import { useMoney } from './shared';
 import { useHub } from './useHub';
 
@@ -15,23 +14,6 @@ const LEVELS: [level: Level, title: string, help: string, badge: string][] = [
   ['check', 'Check these', 'Unusual, but there may be a good reason.', 'bg-amber-50 text-amber-900 border-amber-200'],
   ['tidy', 'Tidy up', 'Balances are right. Only the reports are affected.', 'bg-stone-100 text-slate-700 border-stone-200']
 ];
-
-/** Opens the form or the screen that a suggestion leads to. Nothing is saved until the user does so there. */
-function applyFix(fix: Fix): void {
-  if (fix.kind === 'addEntry') return openModal({ kind: 'entry', entry: null, book: fix.draft.book, draft: fix.draft });
-  if (fix.kind === 'addCheque') return openModal({ kind: 'cheque', record: null, draft: fix.draft });
-  if (fix.kind === 'openBook') return update({ activeView: fix.book === 'Cash' ? 'cashbook' : 'bankbook' });
-  const { entries, cheques } = getState();
-  if (fix.kind === 'editCheque') {
-    const record = cheques.find(c => c.id === fix.id);
-    if (record) return openModal({ kind: 'cheque', record });
-  } else {
-    const entry = entries.find(e => e.id === fix.id);
-    if (entry && fix.kind === 'deleteEntry') return void deleteEntry(entry);
-    if (entry && fix.kind === 'editEntry') return openModal({ kind: 'entry', entry, book: entry.book, draft: fix.draft });
-  }
-  showToast('This record has just changed. Please try again.');
-}
 
 function Finding({ item }: { item: HubItem }) {
   return (
@@ -116,14 +98,16 @@ function ForecastCard({ forecast: f }: { forecast: Forecast }) {
 /** Shows where the records break an accounting rule, with the likely correction. */
 export function HubView() {
   const isActive = useAppState(s => s.activeView === 'hub');
+  const checkedAt = useHubState(s => s.checkedAt);
   const hasRecords = useAppState(s => s.entries.length > 0 || s.cheques.length > 0);
   return (
     <section id="view-hub" className={`app-view space-y-5 sm:space-y-6${isActive ? ' is-active' : ''}`}>
       <div>
         <h2 className="text-lg sm:text-xl font-bold text-slate-900">Predictive Hub</h2>
         <p className="text-xs sm:text-sm text-slate-600 max-w-prose">
-          Checks your books against basic accounting rules and suggests the likely correction. Every suggestion opens a form for you to check, and nothing changes until you save it. The checks run on this device.
+          Checks your books against basic accounting rules and suggests the likely correction. Every suggestion opens a form for you to check, and nothing changes until you save it. The checks run on this device, after every change to your records.
         </p>
+        {checkedAt > 0 && <p id="hubCheckedAt" className="mt-1 text-xs text-slate-500">Last change checked at {formatClock(checkedAt)}.</p>}
       </div>
       {hasRecords ? <Findings /> : <p className={`${CARD} p-6 text-sm text-slate-600`}>Add an entry, or connect your sheet, to check the books here.</p>}
     </section>

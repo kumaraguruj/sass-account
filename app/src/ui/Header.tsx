@@ -6,6 +6,7 @@ import { openModal, toggleBanner, useUi } from '../store/uiStore';
 import { pull } from '../sync/engine';
 import { ConnectionAlert } from './ConnectionAlert';
 import { booksYear } from './exports';
+import { ValidationNotice } from './ValidationNotice';
 import { useHub } from './useHub';
 import { useSyncStatus, type SyncStatus } from '../sync/status';
 
@@ -120,6 +121,7 @@ export function Header() {
         </nav>
       </div>
       <ConnectionAlert />
+      <ValidationNotice />
     </header>
   );
 }

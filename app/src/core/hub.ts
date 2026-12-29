@@ -23,6 +23,8 @@ export type Fix =
 export interface HubItem {
   /** Made from what the records say, not from their ids, which change when the sheet is read again. */
   key: string;
+  /** The records it is about, or for a balance the days, so that a finding is recognised after its records are edited. */
+  ids: string[];
   title: string;
   detail: string;
   /** What the rule works out the record should be. */
@@ -138,18 +140,21 @@ function dayEnds(input: HubInput, book: Book): { date: string; balance: number }
 }
 
 function negativeSpells(days: { date: string; balance: number }[]) {
-  const spells: { from: string; until: string; lowDate: string; low: number }[] = [];
+  const spells: { from: string; until: string; lowDate: string; low: number; days: string[] }[] = [];
   let open: (typeof spells)[number] | null = null;
   for (const { date, balance } of days) {
     if (balance >= 0) {
       if (open) open.until = date;
       open = null;
     } else if (!open) {
-      open = { from: date, until: '', lowDate: date, low: balance };
+      open = { from: date, until: '', lowDate: date, low: balance, days: [date] };
       spells.push(open);
-    } else if (balance < open.low) {
-      open.low = balance;
-      open.lowDate = date;
+    } else {
+      open.days.push(date);
+      if (balance < open.low) {
+        open.low = balance;
+        open.lowDate = date;
+      }
     }
   }
   return spells;
@@ -320,7 +325,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
 
   const dateItems = entries.flatMap((e): HubItem[] => {
     const iso = isoDate(e.date);
-    const base = { key: entryKey(e), title: heading(e) };
+    const base = { key: entryKey(e), ids: [e.id], title: heading(e) };
     if (!iso) return [{ ...base, detail: `${bookName(bookOf(e))} · The date is missing or cannot be read${e.date ? `: "${e.date}"` : ''}.`, fixes: [edit(e, 'Set the date')] }];
     if (iso > today) {
       const swapped = swappedDate(iso, year.start, today);
@@ -337,7 +342,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
     const early = daysBetween(c.issuedDate, c.clearedDate) < 0;
     if (!isCleared(c) || !early) return [];
     return [{
-      key: chequeKey(c), title: `${chequeName(c)}, ${money(c.amount)}`,
+      key: chequeKey(c), ids: [c.id], title: `${chequeName(c)}, ${money(c.amount)}`,
       detail: `Cleared on ${day(c.clearedDate)}, before it was issued on ${day(c.issuedDate)}.`,
       fixes: [{ kind: 'editCheque', label: 'Edit record', id: c.id }]
     }];
@@ -349,7 +354,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       rule: 'Money moved between bank and cash is entered twice: out of one book and into the other.',
       items: [
         ...slips.map(({ bank, cash }): HubItem => ({
-          key: `${entryKey(bank)}~${entryKey(cash)}`,
+          key: `${entryKey(bank)}~${entryKey(cash)}`, ids: [bank.id, cash.id],
           title: `${money(bank.amount)} in BankBook, ${money(cash.amount)} in CashBook`,
           detail: `${day(bank.date)} and ${day(cash.date)} · These look like one transfer with a digit swapped or a zero missed.`,
           fixes: [edit(bank, 'Edit BankBook'), edit(cash, 'Edit CashBook')]
@@ -357,7 +362,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
         ...missing.map((e): HubItem => {
           const half = otherHalf(e);
           return {
-            key: entryKey(e), title: heading(e), detail: line(e),
+            key: entryKey(e), ids: [e.id], title: heading(e), detail: line(e),
             suggestion: `${half.type === 'INWARD' ? 'Receipt' : 'Payment'} of ${money(half.amount)} in ${bookName(half.book)}: ${half.particular}`,
             fixes: [{ kind: 'addEntry', label: `Add to ${bookName(half.book)}`, draft: half }]
           };
@@ -368,7 +373,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       id: 'negativeBalance', level: 'fix', title: 'Balance below zero',
       rule: 'Cash in hand cannot be negative, and neither can a savings account.',
       items: spells.map(s => ({
-        key: `${s.book}|${s.from}|${s.low}`,
+        key: `${s.book}|${s.from}|${s.low}`, ids: s.days.map(d => `${s.book}|${d}`),
         title: `${bookName(s.book)} fell to ${money(s.low)} on ${day(s.lowDate)}`,
         detail: `${s.until ? `Below zero at the end of the day from ${day(s.from)}, until ${day(s.until)}` : `Below zero since ${day(s.from)}`}. A receipt is probably missing or entered with a later date.`,
         fixes: [{ kind: 'addEntry', label: 'Add a receipt', draft: { book: s.book, type: 'INWARD', date: s.from } }, { kind: 'openBook', label: `Open ${bookName(s.book)}`, book: s.book }]
@@ -380,7 +385,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       items: Array.from(pairs).filter(([c, e]) => toNum(c.amount) !== toNum(e.amount)).map(([c, e]) => {
         const extra = toPaise(toNum(e.amount) - toNum(c.amount));
         return {
-          key: `${chequeKey(c)}~${toNum(e.amount)}`,
+          key: `${chequeKey(c)}~${toNum(e.amount)}`, ids: [c.id],
           title: `${chequeName(c)}: ${money(c.amount)} in the tracker, ${money(e.amount)} in BankBook`,
           detail: extra > 0 && extra <= LIKELY_FEE
             ? `${day(e.date)} · The extra ${money(extra)} looks like a bank fee. Enter the fee as its own BankBook payment.`
@@ -401,7 +406,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
           category: isSelf ? 'Contra Transfer' : guess(c.payee, 'OUTWARD')?.category ?? ''
         };
         return {
-          key: chequeKey(c), title: `${chequeName(c)}, ${money(c.amount)}`,
+          key: chequeKey(c), ids: [c.id], title: `${chequeName(c)}, ${money(c.amount)}`,
           detail: `Cleared on ${day(c.clearedDate)}, but no BankBook payment has this number, or this amount near that date.`,
           suggestion: `Payment of ${money(c.amount)} in BankBook: ${draft.particular}`,
           fixes: [{ kind: 'addEntry', label: 'Add to BankBook', draft }, { kind: 'editCheque', label: 'Edit tracker', id: c.id }]
@@ -416,13 +421,13 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
     {
       id: 'amounts', level: 'fix', title: 'Entries without a proper amount',
       rule: 'Every entry has an amount above zero. The receipt or payment side says which way the money went.',
-      items: entries.filter(e => toNum(e.amount) <= 0).map(e => ({ key: entryKey(e), title: heading(e), detail: line(e), fixes: [edit(e, 'Set the amount')] }))
+      items: entries.filter(e => toNum(e.amount) <= 0).map(e => ({ key: entryKey(e), ids: [e.id], title: heading(e), detail: line(e), fixes: [edit(e, 'Set the amount')] }))
     },
     {
       id: 'duplicates', level: 'check', title: 'Possible double entries',
       rule: 'Each receipt or payment is entered once.',
       items: duplicates.map(g => ({
-        key: `${entryKey(g[0])}|x${g.length}`,
+        key: `${entryKey(g[0])}|x${g.length}`, ids: g.map(e => e.id),
         title: `${g[0].particular || '-'}, ${signed(g[0])}, entered ${g.length} times`,
         detail: `${line(g[0])} · Same date, description, amount and reference. Hide this if they really were separate.`,
         fixes: [{ kind: 'deleteEntry' as const, label: 'Delete one copy', id: g[g.length - 1].id }]
@@ -432,7 +437,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       id: 'repeatedNumber', level: 'check', title: 'Receipt or cheque number used twice',
       rule: 'A receipt or cheque number belongs to one entry.',
       items: repeated.map(g => ({
-        key: g.map(entryKey).sort().join('~'),
+        key: g.map(entryKey).sort().join('~'), ids: g.map(e => e.id),
         title: `Number ${chequeNumberIn(g[0]) || g[0].reference} is on ${g.length} ${bookName(bookOf(g[0]))} ${g[0].type === 'INWARD' ? 'receipts' : 'payments'}`,
         detail: g.map(e => `${day(e.date)} ${e.particular || '-'} ${money(e.amount)}`).join(' · '),
         fixes: g.slice(0, 3).map(e => edit(e, `Edit ${money(e.amount)}`))
@@ -445,7 +450,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
         const unnumbered = b.difference > 0 ? entries.filter(e => e.type === 'INWARD' && !referenceOf(e) && classifyEntry(e) === 'income' && toNum(e.amount) === b.difference).length : 0;
         const kind = asStream(b.book.stream) === SPECIAL ? 'Special' : 'Street';
         return {
-          key: `${kind}|${b.book.bookLabel}|${b.difference}`,
+          key: `${kind}|${b.book.bookLabel}|${b.difference}`, ids: [b.book.id],
           title: `${kind} ${b.book.bookLabel}: ${money(b.book.amount)} collected, ${money(b.lump + b.singles)} in the ledgers`,
           detail: `${money(b.lump)} entered as "${b.lumpEntries[0].particular}"${b.single.length ? `, plus ${b.single.length} ${plural(b.single.length, 'donor', 'donors')} with receipt numbers ${b.from}-${b.to} (${money(b.singles)})` : ''}. ${money(Math.abs(b.difference))} ${b.difference > 0 ? 'is not in the ledgers under this book' : 'more is in the ledgers than in the book'}.`,
           suggestion: unnumbered ? `${unnumbered} ${plural(unnumbered, 'receipt', 'receipts')} of exactly ${money(b.difference)} ${plural(unnumbered, 'has', 'have')} no receipt number. One may belong to this book.` : undefined,
@@ -459,7 +464,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       items: (cheques.length ? unmatchedPayments : []).filter(e => chequeNumberIn(e) && !isBankBookNeftEntry(e)).map((e): HubItem => {
         const draft = trackerRecordFor(e);
         return {
-          key: entryKey(e), title: heading(e), detail: line(e),
+          key: entryKey(e), ids: [e.id], title: heading(e), detail: line(e),
           suggestion: `Tracker record: cheque ${draft.chequeNumber} to ${draft.payee}, cleared ${day(e.date)}`,
           fixes: [{ kind: 'addCheque', label: 'Add to tracker', draft }]
         };
@@ -469,7 +474,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       id: 'staleCheque', level: 'check', title: 'Cheques pending for over three months',
       rule: 'A bank does not pay a cheque more than three months after its date.',
       items: cheques.filter(c => !isCleared(c) && c.type !== 'NEFT' && daysBetween(c.issuedDate, today) > CHEQUE_VALID_DAYS).map(c => ({
-        key: chequeKey(c), title: `${chequeName(c)}, ${money(c.amount)}`,
+        key: chequeKey(c), ids: [c.id], title: `${chequeName(c)}, ${money(c.amount)}`,
         detail: `Issued ${day(c.issuedDate)}. Mark it cleared if it was paid. Otherwise it has expired: cancel it, and reverse the payment if BankBook shows it.`,
         fixes: [{ kind: 'editCheque' as const, label: 'Edit record', id: c.id }]
       }))
@@ -478,7 +483,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       id: 'wrongSide', level: 'check', title: 'Receipt entered as payment, or the reverse',
       rule: 'Income categories hold receipts and expense categories hold payments.',
       items: findWrongSide(entries).map(({ entry: e, usual, others }) => ({
-        key: entryKey(e), title: heading(e),
+        key: entryKey(e), ids: [e.id], title: heading(e),
         detail: `${line(e)} · The other ${others} "${e.category}" entries are ${usual === 'INWARD' ? 'receipts' : 'payments'}. Check the side and the category. A refund is fine.`,
         fixes: [edit(e)]
       }))
@@ -487,7 +492,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
       id: 'transferCategory', level: 'tidy', title: 'Transfers filed under another category',
       rule: 'A transfer is neither income nor an expense. Filed as "Donations" or "Cash Expense", it inflates category reports and the sheet\'s Dashboard tab.',
       items: entries.filter(e => classifyEntry(e) === 'transfer' && !/\bcontra\b/i.test(e.category)).map(e => ({
-        key: entryKey(e), title: heading(e), detail: `${line(e)} · Now "${e.category || 'no category'}"`,
+        key: entryKey(e), ids: [e.id], title: heading(e), detail: `${line(e)} · Now "${e.category || 'no category'}"`,
         suggestion: 'Contra Transfer', fixes: [edit(e, 'Review and change', { category: 'Contra Transfer' })]
       }))
     },
@@ -498,7 +503,7 @@ export function buildHub(input: HubInput, today: string, money: Money): { checks
         const best = guess(e.particular, e.type);
         if (!best) return [];
         return [{
-          key: entryKey(e), title: heading(e), detail: `${line(e)} · Now "${e.category || 'no category'}"`,
+          key: entryKey(e), ids: [e.id], title: heading(e), detail: `${line(e)} · Now "${e.category || 'no category'}"`,
           suggestion: `${best.category}, as on ${best.count} similar ${plural(best.count, 'entry', 'entries')}`,
           fixes: [edit(e, 'Review and change', { category: best.category })]
         }];
@@ -527,5 +532,29 @@ function withUniqueKeys(check: string, items: HubItem[]): HubItem[] {
     const n = (seen.get(item.key) ?? 0) + 1;
     seen.set(item.key, n);
     return { ...item, key: `${check}:${item.key}${n > 1 ? `#${n}` : ''}` };
+  });
+}
+
+// ---- What a change did -----------------------------------------------------
+
+export interface Finding { check: string; title: string; item: HubItem }
+
+/** The findings that say something is, or may be, wrong. Tidying up is left out. */
+export const problemsIn = (checks: Check[]): Finding[] =>
+  checks.filter(c => c.level !== 'tidy').flatMap(c => c.items.map(item => ({ check: c.id, title: c.title, item })));
+
+/**
+ * The findings in `list` that `others` does not have. An edit changes a
+ * finding's key but not its records, so the same trouble with the same records
+ * is not news. A further copy of a double entry is.
+ */
+export function findingsMissingFrom(others: Finding[], list: Finding[]): Finding[] {
+  const keys = new Set(others.map(f => f.item.key));
+  const ids = new Set(others.flatMap(f => f.item.ids.map(id => `${f.check}:${id}`)));
+  return list.filter(({ check, item }) => {
+    if (keys.has(item.key)) return false;
+    const isKnown = (id: string) => ids.has(`${check}:${id}`);
+    // A balance that stays below zero for another day is still the same spell.
+    return !(check === 'negativeBalance' ? item.ids.some(isKnown) : item.ids.every(isKnown));
   });
 }
