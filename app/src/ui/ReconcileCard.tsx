@@ -6,6 +6,7 @@ import type { AppState, Entry } from '../core/types';
 import { getState, update } from '../store/appStore';
 import { openModal, showToast } from '../store/uiStore';
 import { exportReconciliationCsv } from './exports';
+import { Fold } from './fold';
 import { FILTER, useMoney } from './shared';
 
 const BUTTON = 'min-h-[40px] px-3.5 py-2 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer';
@@ -33,7 +34,7 @@ function ChequeList({ id, title, help, items, action }: { id: string; title: str
   const money = useMoney();
   if (!items.length) return null;
   return (
-    <details id={id} className={DETAILS}>
+    <Fold id={id} className={DETAILS}>
       <summary className={SUMMARY}>{title} <span className="ml-1 text-slate-500 tabular-nums">{items.length}</span></summary>
       <p className="text-xs sm:text-sm text-slate-600 max-w-prose">{help}</p>
       <ul className="mt-2 pb-1 divide-y divide-stone-100">
@@ -52,7 +53,7 @@ function ChequeList({ id, title, help, items, action }: { id: string; title: str
           );
         })}
       </ul>
-    </details>
+    </Fold>
   );
 }
 
@@ -170,7 +171,7 @@ export function ReconcileCard({ state }: { state: AppState }) {
         <ChequeList id="reconWaitingList" title="Pending, not in BankBook" items={r.waiting}
           help="Neither BankBook nor the bank shows these yet, so they do not change the comparison." />
         {r.untracked.length > 0 && (
-          <details id="reconUntracked" className={DETAILS}>
+          <Fold id="reconUntracked" className={DETAILS}>
             <summary className={SUMMARY}>Cheque payments missing from the tracker <span className="ml-1 text-slate-500 tabular-nums">{r.untracked.length}</span></summary>
             <p className="text-xs sm:text-sm text-slate-600 max-w-prose">Counted as paid, because the tracker cannot say otherwise. If the bank has not paid {plural(r.untracked.length, 'it', 'one')}, add it to the tracker as pending.</p>
             <ul className="mt-2 pb-1 divide-y divide-stone-100">
@@ -179,7 +180,7 @@ export function ReconcileCard({ state }: { state: AppState }) {
                   run={() => openModal({ kind: 'cheque', record: null, draft: { ...trackerRecordFor(e), status: 'Pending', clearedDate: '' } })} />
               ))}
             </ul>
-          </details>
+          </Fold>
         )}
       </div>
     </section>

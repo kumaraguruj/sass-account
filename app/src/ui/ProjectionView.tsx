@@ -11,6 +11,7 @@ import { showToast } from '../store/uiStore';
 import { signInAndPull } from '../sync/engine';
 import { loadProjection, saveProjection } from '../sync/projection';
 import { exportProjectionCsv } from './exports';
+import { Fold, useFold } from './fold';
 import { FIELD, useMoney } from './shared';
 
 const CARD = 'bg-white rounded-2xl border border-stone-200/80 shadow-soft';
@@ -199,7 +200,7 @@ const CELL = 'py-2.5 px-2 sm:px-4';
 
 function Row({ line: l, index, lines, onMove, isSaving }: { line: ReportLine; index: number; lines: ReportLine[]; onMove: Move; isSaving: boolean }) {
   const money = useMoney();
-  const [isOpen, setOpen] = useState(false);
+  const [isOpen, setOpen] = useFold();
   const percent = l.projected > 0 ? (l.actual / l.projected) * 100 : l.actual > 0 ? 100 : 0;
   const isOver = l.left < 0;
   return (
@@ -242,10 +243,10 @@ function Others({ report: r, onMove, isSaving }: { report: ProjectionReport; onM
       <p className="text-xs sm:text-sm text-slate-600 max-w-prose">{r.others.length} {plural(r.others.length, 'payment matches', 'payments match')} none of the expenses above. If one belongs there, choose where to count it. Later payments with the same wording follow. The entry itself does not change.</p>
       <div className="mt-2 border-t border-stone-200/80"><MoveList entries={r.others.slice(0, OTHERS_SHOWN)} {...props} /></div>
       {rest.length > 0 && (
-        <details className="border-t border-stone-200/80">
+        <Fold className="border-t border-stone-200/80">
           <summary className="cursor-pointer py-3 text-xs sm:text-sm font-semibold text-teal-800 hover:text-teal-950">Show {rest.length} smaller</summary>
           <MoveList entries={rest} {...props} />
-        </details>
+        </Fold>
       )}
     </section>
   );

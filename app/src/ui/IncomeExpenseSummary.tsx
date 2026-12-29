@@ -4,6 +4,7 @@ import { computeIncomeExpense, type IncomeExpense, type MonthTotal } from '../co
 import { buildStatement } from '../core/statement';
 import type { AppState, Entry } from '../core/types';
 import { exportIncomeExpenseCsv } from './exports';
+import { Fold } from './fold';
 import { CARD_FILTER, PeriodSelect, TableHead, useMoney, validOption } from './shared';
 import { StatementTable } from './StatementTable';
 
@@ -87,7 +88,7 @@ function MonthBars({ months, selected, onPick }: { months: MonthTotal[]; selecte
           );
         })}
       </div>
-      <details className="mt-2">
+      <Fold className="mt-2">
         <summary className={DISCLOSURE}>Show the months as a table</summary>
         <div className="overflow-x-auto mt-1">
           <table className="w-full text-left border-collapse text-xs sm:text-sm">
@@ -104,7 +105,7 @@ function MonthBars({ months, selected, onPick }: { months: MonthTotal[]; selecte
             </tbody>
           </table>
         </div>
-      </details>
+      </Fold>
     </div>
   );
 }
@@ -157,7 +158,7 @@ function OneSidedTransfers({ entries }: { entries: Entry[] }) {
   if (!entries.length) return null;
   const hasUnexplainedDeposit = entries.some(e => e.book === 'Bank' && e.type === 'INWARD');
   return (
-    <details id="ieOneSided" className="rounded-xl border border-amber-300/70 bg-amber-50/70 px-4 py-2.5">
+    <Fold id="ieOneSided" className="rounded-xl border border-amber-300/70 bg-amber-50/70 px-4 py-2.5">
       <summary className="cursor-pointer text-sm font-semibold text-amber-950 py-1">
         {entries.length} {plural(entries.length, 'transfer is', 'transfers are')} in only one book, so these totals may be wrong
       </summary>
@@ -174,7 +175,7 @@ function OneSidedTransfers({ entries }: { entries: Entry[] }) {
           </li>
         ))}
       </ul>
-    </details>
+    </Fold>
   );
 }
 

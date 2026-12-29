@@ -3,6 +3,7 @@ import type { Check, Forecast, HubItem, Level } from '../core/hub';
 import { useAppState } from '../store/appStore';
 import { setFindingHidden, useHubState } from '../store/hubStore';
 import { applyFix } from './applyFix';
+import { Fold } from './fold';
 import { useMoney } from './shared';
 import { useHub } from './useHub';
 
@@ -50,10 +51,10 @@ function CheckCard({ check: { id, title, rule, items } }: { check: Check }) {
       <p className="mt-0.5 text-xs sm:text-sm text-slate-500 max-w-prose">{rule}</p>
       <ul className={`mt-2 border-t border-stone-100 ${list}`}>{items.slice(0, ITEMS_SHOWN).map(i => <Finding key={i.key} item={i} />)}</ul>
       {rest.length > 0 && (
-        <details className="border-t border-stone-100">
+        <Fold className="border-t border-stone-100">
           <summary className="cursor-pointer py-3 text-xs sm:text-sm font-semibold text-teal-800 hover:text-teal-950">Show {rest.length} more</summary>
           <ul className={list}>{rest.map(i => <Finding key={i.key} item={i} />)}</ul>
-        </details>
+        </Fold>
       )}
     </section>
   );
@@ -133,15 +134,15 @@ function Findings() {
         </div>
       ))}
       {passed.length > 0 && (
-        <details id="hubPassed" className={`${CARD} px-4 sm:px-6 py-1`}>
+        <Fold id="hubPassed" className={`${CARD} px-4 sm:px-6 py-1`}>
           <summary className="cursor-pointer py-3 text-sm font-semibold text-slate-800">{passed.length} {plural(passed.length, 'check', 'checks')} found nothing</summary>
           <ul className="pb-3 space-y-2 text-xs sm:text-sm text-slate-600">
             {passed.map(c => <li key={c.id} data-hub-passed={c.id}><span className="font-semibold text-slate-800">{c.title}.</span> {c.rule}</li>)}
           </ul>
-        </details>
+        </Fold>
       )}
       {hidden.length > 0 && (
-        <details id="hubHidden" className={`${CARD} px-4 sm:px-6 py-1`}>
+        <Fold id="hubHidden" className={`${CARD} px-4 sm:px-6 py-1`}>
           <summary className="cursor-pointer py-3 text-sm font-semibold text-slate-800">{hidden.length} hidden on this device</summary>
           <ul className="pb-2 divide-y divide-stone-100">
             {hidden.map(({ check, item }) => (
@@ -151,7 +152,7 @@ function Findings() {
               </li>
             ))}
           </ul>
-        </details>
+        </Fold>
       )}
     </>
   );

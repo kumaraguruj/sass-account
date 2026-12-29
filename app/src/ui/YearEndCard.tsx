@@ -3,6 +3,7 @@ import { formatDisplayDate, plural, todayIso } from '../core/format';
 import { buildYearEnd, type Problem, type ProblemKind } from '../core/yearEnd';
 import type { AppState } from '../core/types';
 import { CloseYear } from './CloseYear';
+import { Fold } from './fold';
 import { useMoney } from './shared';
 
 const PROBLEMS: Record<ProblemKind, { title: (count: number) => string; help: string }> = {
@@ -28,7 +29,7 @@ function ProblemItem({ problem: { kind, entries } }: { problem: Problem }) {
       <p className="font-semibold text-amber-950">{title(entries.length)}</p>
       <p className="text-xs sm:text-sm text-slate-700 max-w-prose">{help}</p>
       {entries.length > 0 && (
-        <details className="mt-1">
+        <Fold className="mt-1">
           <summary className="cursor-pointer py-1 text-xs sm:text-sm font-semibold text-teal-800 hover:text-teal-950">Show {plural(entries.length, 'the entry', 'the entries')}</summary>
           <ul className="max-h-60 overflow-y-auto divide-y divide-amber-200/70 text-xs sm:text-sm tabular-nums">
             {entries.map(e => (
@@ -39,7 +40,7 @@ function ProblemItem({ problem: { kind, entries } }: { problem: Problem }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Fold>
       )}
     </li>
   );
