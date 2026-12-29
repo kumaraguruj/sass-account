@@ -11,6 +11,7 @@ import { getDeviceName, setDeviceName, useActivity } from '../sync/activity';
 import { saveNow } from '../sync/engine';
 import { useSyncStatus } from '../sync/status';
 import { FIELD, useMoney } from './shared';
+import { ValidationNotice } from './ValidationNotice';
 
 // Form inputs keep their own values and are read on submit. Each form mounts
 // when its window opens, so its starting values come from `defaultValue`.
@@ -79,6 +80,7 @@ function FormModal({ id, title, titleId, width, closeId, cancelId, cancelLabel, 
           <h3 id={titleId} className="text-lg font-bold text-slate-900">{title}</h3>
           <button id={closeId} type="button" aria-label="Close modal" className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-2xl leading-none cursor-pointer transition" onClick={closeModal}>×</button>
         </div>
+        <ValidationNotice inForm />
         <form id={formId} className="space-y-3.5" onSubmit={onSubmit}>
           {children}
           <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2.5 pt-3 border-t border-slate-100">
@@ -419,12 +421,13 @@ function ActivityModal() {
 
 export function Modals() {
   const modal = useUi(s => s.modal);
+  const opened = useUi(s => s.modalsOpened);
   const confirm = useUi(s => s.confirm);
   return (
     <>
-      {modal?.kind === 'entry' && <EntryModal entry={modal.entry} book={modal.book} draft={modal.draft} />}
+      {modal?.kind === 'entry' && <EntryModal key={opened} entry={modal.entry} book={modal.book} draft={modal.draft} />}
       {modal?.kind === 'contra' && <ContraModal />}
-      {modal?.kind === 'cheque' && <ChequeModal record={modal.record} draft={modal.draft} />}
+      {modal?.kind === 'cheque' && <ChequeModal key={opened} record={modal.record} draft={modal.draft} />}
       {modal?.kind === 'collection' && <CollectionModal records={modal.records} />}
       {modal?.kind === 'activity' && <ActivityModal />}
       {confirm && <ConfirmModal request={confirm} />}

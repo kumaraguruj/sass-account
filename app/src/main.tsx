@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import { getState } from './store/appStore';
+import { startValidation } from './store/validate';
 import { startBackgroundSync } from './sync/background';
 import { checkConnection, pull, push, userDeletedFrom } from './sync/engine';
 import { openNewYear } from './sync/yearSwitch';
@@ -16,4 +17,5 @@ if (import.meta.env.MODE === 'test') {
 }
 
 createRoot(root).render(<StrictMode><App /></StrictMode>);
+startValidation();
 startBackgroundSync();

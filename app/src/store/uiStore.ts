@@ -24,6 +24,8 @@ interface Toast { id: number; message: string; leaving: boolean }
 
 interface UiState {
   modal: Modal | null;
+  /** Counts the windows opened, so that a form opened from another form starts with its own values. */
+  modalsOpened: number;
   confirm: ConfirmRequest | null;
   toasts: Toast[];
   isBannerHidden: boolean;
@@ -31,10 +33,10 @@ interface UiState {
   pdfDate: string | null;
 }
 
-const store = createStore<UiState>()(() => ({ modal: null, confirm: null, toasts: [], isBannerHidden: false, pdfDate: null }));
+const store = createStore<UiState>()(() => ({ modal: null, modalsOpened: 0, confirm: null, toasts: [], isBannerHidden: false, pdfDate: null }));
 
 export const useUi = <T>(selector: (s: UiState) => T): T => useStore(store, selector);
-export const openModal = (modal: Modal): void => store.setState({ modal });
+export const openModal = (modal: Modal): void => store.setState(s => ({ modal, modalsOpened: s.modalsOpened + 1 }));
 export const closeModal = (): void => store.setState({ modal: null });
 export const toggleBanner = (): void => store.setState(s => ({ isBannerHidden: !s.isBannerHidden }));
 export const getPdfDate = (): string | null => store.getState().pdfDate;
