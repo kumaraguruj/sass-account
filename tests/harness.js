@@ -102,8 +102,9 @@ function createWorld({ activityTab = true, tabs = {}, today } = {}) {
       return reply(200);
     }
     if (url.endsWith(':batchUpdate')) {
-      if (sheet['Activity Log']) return { ...reply(400), text: async () => 'already exists' };
-      sheet['Activity Log'] = [];
+      const { title } = JSON.parse(opts.body).requests[0].addSheet.properties;
+      if (sheet[title]) return { ...reply(400), text: async () => 'already exists' };
+      sheet[title] = [];
       return reply(200);
     }
     throw new Error(`unexpected fetch ${url}`);

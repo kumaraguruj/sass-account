@@ -5,6 +5,7 @@ import { detectInstrumentType, getAllCategories, localId, resolveCategory, SPECI
 import type { Book, BookCollection, Cheque, Entry } from '../core/types';
 import { forgetRecentSaves, scheduleAutoSave, userDeletedFrom } from '../sync/engine';
 import { getState, resetState, update } from './appStore';
+import { clearProjection } from './projectionStore';
 import { isSignedIn } from './sessionStore';
 import { confirmDialog, showToast } from './uiStore';
 
@@ -181,5 +182,6 @@ export function clearLocalCache(): void {
   forgetRecentSaves();
   try { localStorage.removeItem(STORAGE_KEY); } catch { /* blocked storage */ }
   resetState();
+  clearProjection();
   showToast('Local cache cleared. Click Sync to reload from Google Sheet.');
 }

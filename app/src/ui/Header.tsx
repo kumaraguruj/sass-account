@@ -14,7 +14,7 @@ const CURRENCIES: [Currency, string][] = [['INR', '₹ INR'], ['USD', '$ USD'], 
 /** Phones show the short name, so that the tabs fit. */
 const TABS: [key: ViewKey, name: string, shortName: string][] = [
   ['dashboard', 'Executive Dashboard', 'Dashboard'], ['bankbook', 'BankBook', 'Bank'], ['cashbook', 'CashBook', 'Cash'],
-  ['cheques', 'Cheque Tracker', 'Cheques'], ['hub', 'Predictive Hub', 'Hub'], ['import-export', 'Import / Export CSV', 'Import']
+  ['cheques', 'Cheque Tracker', 'Cheques'], ['projection', 'Projection', 'Plan'], ['hub', 'Predictive Hub', 'Hub'], ['import-export', 'Import / Export CSV', 'Import']
 ];
 const TONES: Record<SyncStatus['tone'], string> = {
   idle: 'bg-white/10 border-white/15 text-teal-100',
@@ -89,14 +89,14 @@ export function Header() {
           </div>
         </div>
         <nav aria-label="Primary Navigation" className="mt-2.5 sm:mt-4 pt-2 sm:pt-3 border-t border-white/10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-          <div className="flex items-center gap-0.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
+          <div className="flex items-center sm:gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
             {TABS.map(([key, name, shortName]) => (
                 <button
                   key={key}
                   data-nav={key}
                   type="button"
                   aria-current={view === key ? 'page' : undefined}
-                  className={`nav-tab grow sm:grow-0 shrink-0 min-h-[40px] sm:min-h-[36px] px-1.5 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer transition ${view === key ? 'font-semibold bg-white text-teal-950 shadow-sm' : 'font-medium text-teal-100/90 hover:bg-white/10'}`}
+                  className={`nav-tab grow sm:grow-0 shrink-0 min-h-[40px] sm:min-h-[36px] px-1 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm cursor-pointer transition ${view === key ? 'font-semibold bg-white text-teal-950 shadow-sm' : 'font-medium text-teal-100/90 hover:bg-white/10'}`}
                   onClick={() => update({ activeView: key })}
                 >
                   <span className="sm:hidden">{shortName}</span>
