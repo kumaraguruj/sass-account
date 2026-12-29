@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatMoney } from '../src/core/format';
-import { buildHub } from '../src/core/hub';
+import { buildHub, findingsMissingFrom, problemsIn } from '../src/core/hub';
 import type { Book, BookCollection, Cheque, Entry, EntryType } from '../src/core/types';
 
 const TODAY = '2026-12-24';
@@ -166,4 +166,37 @@ it('gives every finding its own key, which survives new ids', () => {
   const before = keys(entries);
   expect(new Set(before).size).toBe(before.length);
   expect(keys(entries.map(e => ({ ...e, id: `new_${e.id}` })))).toEqual(before);
+});
+
+describe('what a change did', () => {
+  const problems = (list: Entry[], extra = {}) => problemsIn(run(list, extra).checks);
+  const added = (before: Entry[], after: Entry[], extra = {}) => findingsMissingFrom(problems(before, extra), problems(after, extra)).map(f => f.check);
+  const seva = row('Bank', 'INWARD', 'Arun K', 250);
+
+  it('names what is new, and nothing when all is well', () => {
+    expect(added([seva], [seva, deposit(500)])).toEqual(['missingTransfer']);
+    expect(added([seva], [seva, deposit(500), banked(500)])).toEqual([]);
+    const [half, other] = [deposit(500), banked(500)];
+    expect(added([half, other], [half])).toEqual(['missingTransfer']);
+    expect(added([half], [half, other])).toEqual([]);
+  });
+  it('does not repeat a finding whose record was edited without solving it', () => {
+    const half = deposit(500);
+    expect(added([half], [{ ...half, particular: 'Cash Deposit (Street)', amount: 600 }])).toEqual([]);
+  });
+  it('counts a further copy as news, and one copy less as none', () => {
+    const [b, c] = [{ ...seva, id: 'b' }, { ...seva, id: 'c' }];
+    expect(added([seva], [seva, b])).toEqual(['duplicates']);
+    expect(added([seva, b], [seva, b, c])).toEqual(['duplicates']);
+    expect(added([seva, b, c], [seva, b])).toEqual([]);
+  });
+  it('reports a balance when it first falls below zero, not on every later day', () => {
+    const tea = (date: string) => row('Cash', 'OUTWARD', `Tea ${date}`, 80, { date });
+    const [one, two, three] = ['2026-05-01', '2026-05-02', '2026-05-03'].map(tea);
+    expect(added([one], [one, two], { openingCash: 100 })).toEqual(['negativeBalance']);
+    expect(added([one, two], [one, two, three], { openingCash: 100 })).toEqual([]);
+  });
+  it('leaves tidying up out', () => {
+    expect(added([banked(500)], [banked(500), deposit(500, { category: 'Donations' })])).toEqual([]);
+  });
 });

@@ -68,6 +68,7 @@ function loadState(): AppState {
 const store = createStore<AppState>()(loadState);
 
 export const getState = store.getState;
+export const subscribe = store.subscribe;
 export const useAppState = <T>(selector: (s: AppState) => T): T => useStore(store, selector);
 
 function persist(): void {

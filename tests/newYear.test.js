@@ -142,6 +142,7 @@ test('a device left on the old sheet takes each unsaved entry to its own year', 
   for (const old of ['March bill', 'Courier', 'Tea']) assert.equal(count(w.others[COPY], 'Cash Book', old), 0, old);
   assert.equal(names(b), 'April bill');
   assert.equal(b.state.openingCash, 675);
+  assert.equal(b.doc.getElementById('validationNotice'), null, 'another year is not a change to check');
 }));
 
 test('a switch that cannot save the old year keeps everything on the device', () => inWorld({}, async w => {
