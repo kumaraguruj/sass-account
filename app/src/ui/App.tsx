@@ -5,6 +5,7 @@ import { HubView } from './HubView';
 import { ImportExportView } from './ImportExportView';
 import { LedgerView } from './LedgerView';
 import { Modals, Toasts } from './modals';
+import { ProjectionView } from './ProjectionView';
 import { SyncBanner } from './SyncBanner';
 
 /** Every screen stays mounted, so its filters survive a change of tab. CSS shows the active one. */
@@ -18,6 +19,7 @@ export function App() {
         <LedgerView book="Bank" />
         <LedgerView book="Cash" />
         <ChequesView />
+        <ProjectionView />
         <HubView />
         <ImportExportView />
       </main>

@@ -1,6 +1,6 @@
 import { IS_PREVIEW, isWriteBlocked, LIVE_SHEET_ID } from '../config';
 import { formatMoney, todayIso } from '../core/format';
-import { isSetUpAsPlanned, marksRange, NO_MARKS, parseMarks, parseSheetId, planNewYear, yearOfLink, type NewYearPlan, type SheetCopy, type YearLink } from '../core/newYear';
+import { isDatedFrom, isSetUpAsPlanned, marksRange, NO_MARKS, parseMarks, parseSheetId, planNewYear, yearOfLink, type NewYearPlan, type SheetCopy, type YearLink } from '../core/newYear';
 import { TAB_NAMES } from '../core/sheetRows';
 import type { SheetRows, SyncTab, Unsaved } from '../core/types';
 import { HttpError, readRanges, writeRanges } from '../google/sheets';
@@ -8,6 +8,7 @@ import { currentSheetId, getState, hasUnsyncedChanges, update } from '../store/a
 import { getSession, isSignedIn } from '../store/sessionStore';
 import { confirmDialog, showToast } from '../store/uiStore';
 import { ACTIVITY_TAB, createActivityTab } from './activity';
+import { carryProjection } from './projection';
 import { isNothing, moveToSheet, push, unsavedFrom } from './engine';
 
 // Closing a year and moving between the sheets of two years. What may be
@@ -116,6 +117,13 @@ export async function openNewYear(address: string): Promise<string | null> {
     if (plan.kind === 'reopen') {
       showToast(`Updated the opening balances of ${plan.next.label}.`);
       return null;
+    }
+    try {
+      const closed = getState().entries.filter(e => !isDatedFrom(e.date, plan.next.start));
+      await carryProjection(current.copy.id, targetId, closed, plan.next.label);
+    } catch (err) {
+      // The new year is open. Its projection can still be started from the copied one.
+      console.warn('Projection not carried over:', err);
     }
     const stopped = await switchYear(link);
     if (!stopped) showToast(`${plan.next.label} is ready.${isMarked ? ' Your other devices will be asked to switch.' : ''}`, 6000);

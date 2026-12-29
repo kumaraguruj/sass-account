@@ -1,6 +1,8 @@
 import { formatDisplayDate, normalizeDateStr, todayIso } from '../core/format';
 import type { AppState } from '../core/types';
+import { yearOfBooks } from '../core/yearEnd';
 import { getState } from '../store/appStore';
+import { getProjection } from '../store/projectionStore';
 import { getPdfDate, showToast } from '../store/uiStore';
 
 /** Today, or the newest record's date if that is later. */
@@ -27,9 +29,11 @@ function captureChart(canvasId: string): string | null {
 export async function downloadPdf(): Promise<void> {
   const state = getState();
   const asOfDate = (getPdfDate() ?? defaultPdfDate(state)) || todayIso();
+  const { saved } = getProjection();
+  const projection = saved?.year === yearOfBooks(state, todayIso()).label ? saved : null;
   try {
     const { buildSummaryPdf } = await import('../pdf/summaryPdf');
-    buildSummaryPdf(state, asOfDate, { category: captureChart('categoryChartCanvas'), balances: captureChart('liquidityChartCanvas') })
+    buildSummaryPdf(state, asOfDate, { category: captureChart('categoryChartCanvas'), balances: captureChart('liquidityChartCanvas') }, projection)
       .save(`SASS_OnDate_Summary_${asOfDate}.pdf`);
     showToast(`Downloaded PDF summary as of ${formatDisplayDate(asOfDate)}.`);
   } catch (err) {

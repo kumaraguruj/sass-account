@@ -1,6 +1,7 @@
 import { BACKUP_HEADERS, buildBackupRows } from '../core/backup';
 import { downloadCsvFile } from '../core/csv';
 import { toNum, todayIso } from '../core/format';
+import { reportRows, type ProjectionReport } from '../core/projection';
 import { reconciliationRows, type Reconciliation } from '../core/reconcile';
 import { buildStatement, statementCells } from '../core/statement';
 import { computeBookLedger, computeCategoryReport, getCombinedChequeTrackerRecords, type CategoryFilter } from '../core/totals';
@@ -72,6 +73,11 @@ export function exportIncomeExpenseCsv(period: string): void {
     `income_expenses_${period === 'ALL' ? booksYear() : period}.csv`
   );
   showToast('Income and expenses CSV downloaded.');
+}
+
+export function exportProjectionCsv(report: ProjectionReport, year: string): void {
+  downloadCsvFile(['Expense', 'Projected', 'Actual', 'Left (minus = over)'], reportRows(report), `projection_vs_actual_${year}.csv`);
+  showToast('Projection vs actual CSV downloaded.');
 }
 
 export function exportBackupCsv(): void {

@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable, { type CellHookData } from 'jspdf-autotable/es';
 import logoDataUrl from '../assets/logo.png?inline';
 import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, todayIso, toNum } from '../core/format';
+import { buildProjectionReport, isStarted, reportRows, type Projection } from '../core/projection';
 import { compareBookNumbersNatural, STREET } from '../core/records';
 import { buildStatement, statementCells } from '../core/statement';
 import { computeCategoryReport, computeMonthlyFlow, computeTotals } from '../core/totals';
@@ -25,7 +26,7 @@ const boldTotalRow = (body: unknown[], hasTotal: boolean) => (data: CellHookData
 };
 
 /** Rows dated after `asOfDate` are left out. Undated rows, and all book collections, are included. */
-export function buildSummaryPdf(state: AppState, asOfDate: string, charts: ChartImages): jsPDF {
+export function buildSummaryPdf(state: AppState, asOfDate: string, charts: ChartImages, projection: Projection | null = null): jsPDF {
   const money = (amount: unknown) => formatMoneyPdf(amount, state.currency);
   const t = computeTotals(state, date => {
     const d = normalizeDateStr(date);
@@ -266,6 +267,26 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     columnStyles: { 0: { halign: 'center' }, 6: { halign: 'right', fontStyle: 'bold' } },
     didParseCell: boldTotalRow(chqBody, t.instruments.length > 0)
   });
+
+  // 8. Projection vs actual, once there is a projection for this year
+  if (projection && isStarted(projection)) {
+    y = tableEnd(doc) + 7;
+    addSectionTitle(`8. Expense Projection vs Actual, ${projection.year}`);
+    const pBody = reportRows(buildProjectionReport(projection.lines, t.entries)).map(r => r.map((c, i) => {
+      if (typeof c !== 'number') return c;
+      return i === 3 && c < 0 ? `${money(-c)} over` : money(c);
+    }));
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [['Expense', 'Projected', 'Actual', 'Left']],
+      body: pBody,
+      styles: { fontSize: 7.6, cellPadding: 1.6 },
+      headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
+      didParseCell: boldTotalRow(pBody, true)
+    });
+  }
 
   // Page Number Footers
   const pageCount = doc.getNumberOfPages();
