@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { formatDisplayDate } from '../core/format';
 import { toPaise } from '../core/incomeExpense';
 import type { Statement, StatementRow, StatementSection, StatementSide } from '../core/statement';
 import type { Entry } from '../core/types';
+import { useFold } from './fold';
 import { useMoney } from './shared';
 
 const TOP_ROWS = 8;
@@ -28,7 +28,7 @@ function EntryList({ entries }: { entries: Entry[] }) {
 
 function Row({ row }: { row: StatementRow }) {
   const money = useMoney();
-  const [isOpen, setOpen] = useState(false);
+  const [isOpen, setOpen] = useFold();
   return (
     <>
       <tr className="bg-white">
@@ -55,7 +55,7 @@ function Row({ row }: { row: StatementRow }) {
 /** Long sections show their largest rows and one line for the rest, so the column still adds up. */
 function Section({ section: s }: { section: StatementSection }) {
   const money = useMoney();
-  const [isExpanded, setExpanded] = useState(false);
+  const [isExpanded, setExpanded] = useFold();
   const canCollapse = s.rows.length > TOP_ROWS + 1;
   const shown = canCollapse && !isExpanded ? s.rows.slice(0, TOP_ROWS) : s.rows;
   const hidden = s.rows.slice(shown.length);
