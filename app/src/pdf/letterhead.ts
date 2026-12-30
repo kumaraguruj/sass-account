@@ -1,10 +1,16 @@
 import type { jsPDF } from 'jspdf';
 import logoDataUrl from '../assets/logo.png?inline';
 
-// The top banner and page footers that every PDF shares.
+// The top banner, page footers and text clean-up that every PDF shares.
 
 export const MARGIN = 12;
 export const HEAD_STYLES = { fillColor: [15, 61, 58] as [number, number, number], textColor: 255 };
+
+/** The PDF's built-in font has only Western letters. Others would come out as wrong letters, so they become "?". */
+export const pdfText = (text: string): string => text
+  .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—−]/g, '-').replace(/…/g, '...').replace(/₹\s*/g, 'Rs. ')
+  .replace(/\s+/g, ' ')
+  .replace(/[^\x20-\x7e\xa0-\xff]+/g, '?');
 
 /** Fills the top 28 mm of the page. */
 export function drawBanner(doc: jsPDF, subject: string, title: string): void {

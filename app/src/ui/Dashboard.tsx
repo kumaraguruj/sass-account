@@ -28,7 +28,7 @@ function PdfBar({ state }: { state: AppState }) {
     <div className={`${CARD} px-4 sm:px-5 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3`}>
       <div>
         <h2 className="text-sm sm:text-base font-bold text-slate-900">On-Date Financial Summary Report</h2>
-        <p className="hidden sm:block text-xs text-slate-500">Download a complete PDF snapshot covering all Dashboard KPIs, Charts, Monthly Flow, Category Report, Book Collections &amp; Cheques/NEFT</p>
+        <p className="hidden sm:block text-xs text-slate-500">Download a complete PDF snapshot covering all Dashboard KPIs, Income &amp; Expenses with every entry, Charts, Monthly Flow, Category Report, Book Collections &amp; Cheques/NEFT</p>
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
         <div className="flex items-center gap-2">

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { bookPdfName, buildBookReport, NO_FILTER, type BookFilter } from '../src/core/bookReport';
 import { computeBookLedger } from '../src/core/totals';
 import type { Book, Entry, EntryType } from '../src/core/types';
-import { buildBookPdf, pdfText } from '../src/pdf/bookPdf';
+import { buildBookPdf } from '../src/pdf/bookPdf';
+import { pdfText } from '../src/pdf/letterhead';
 
 let seq = 0;
 const row = (date: string, type: EntryType, amount: number, extra: Partial<Entry> = {}): Entry =>

@@ -3,15 +3,9 @@ import autoTable from 'jspdf-autotable/es';
 import type { BookReport } from '../core/bookReport';
 import { formatDisplayDate, formatMoneyPdf, getEntryPeriod, plural } from '../core/format';
 import type { Currency } from '../core/types';
-import { drawBanner, drawFooters, HEAD_STYLES, MARGIN } from './letterhead';
+import { drawBanner, drawFooters, HEAD_STYLES, MARGIN, pdfText } from './letterhead';
 
 // BankBook or CashBook as a table. This module loads only when a PDF is asked for.
-
-/** The PDF's built-in font has only Western letters. Others would come out as wrong letters, so they become "?". */
-export const pdfText = (text: string): string => text
-  .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—−]/g, '-').replace(/…/g, '...').replace(/₹\s*/g, 'Rs. ')
-  .replace(/\s+/g, ' ')
-  .replace(/[^\x20-\x7e\xa0-\xff]+/g, '?');
 
 /** "01-Apr-2026 to 30-Dec-2026", from the rows that have a readable date. */
 function dateRange({ rows }: BookReport): string {

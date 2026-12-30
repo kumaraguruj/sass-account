@@ -1,16 +1,17 @@
 import { jsPDF } from 'jspdf';
-import autoTable, { type CellHookData } from 'jspdf-autotable/es';
-import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, todayIso, toNum } from '../core/format';
+import autoTable, { type CellHookData, type RowInput, type Styles } from 'jspdf-autotable/es';
+import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, plural, todayIso, toNum } from '../core/format';
 import { buildProjectionReport, isStarted, reportRows, type Projection } from '../core/projection';
 import { compareBookNumbersNatural, STREET } from '../core/records';
-import { buildStatement, statementCells } from '../core/statement';
+import { buildStatement, statementCells, statementDetails, type StatementSide } from '../core/statement';
 import { computeCategoryReport, computeMonthlyFlow, computeTotals } from '../core/totals';
 import type { AppState } from '../core/types';
 import { yearOfBooks } from '../core/yearEnd';
-import { drawBanner, drawFooters, HEAD_STYLES, MARGIN } from './letterhead';
+import { drawBanner, drawFooters, HEAD_STYLES, MARGIN, pdfText } from './letterhead';
 
-// The on-date summary report. It leaves out the detailed BankBook and CashBook
-// ledgers on purpose. This module loads only when a PDF is asked for.
+// The on-date summary report. It lists the entries behind the income and
+// expenses, but leaves out the BankBook and CashBook ledgers with their running
+// balances on purpose. This module loads only when a PDF is asked for.
 
 type Rgb = [number, number, number];
 
@@ -100,7 +101,8 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
 
   // 2. Income & Expenses, as receipts and payments with balances
   addSectionTitle('2. Income & Expenses');
-  const statement = statementCells(buildStatement({ ...state, entries: t.entries }));
+  const fullStatement = buildStatement({ ...state, entries: t.entries });
+  const statement = statementCells(fullStatement);
   autoTable(doc, {
     startY: y,
     margin: { left: margin, right: margin },
@@ -116,6 +118,46 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     }
   });
   y = tableEnd(doc) + 7;
+
+  // The same statement with every line opened, as on the Dashboard
+  const addDetails = (side: StatementSide, sectionFill: Rgb, lineFill: Rgb) => {
+    const sections = statementDetails(side);
+    if (!sections.length) return;
+    addSectionTitle(`${side.title} in detail`);
+    const table = {
+      margin: { left: margin, right: margin, top: 14, bottom: 14 },
+      rowPageBreak: 'avoid' as const,
+      styles: { fontSize: 7.4, cellPadding: 1.4 },
+      columnStyles: { 0: { cellWidth: 21 }, 2: { cellWidth: 36 }, 3: { cellWidth: 14 }, 4: { cellWidth: 32 } },
+      didParseCell: ({ column, cell }: CellHookData) => { if (column.index === 4) cell.styles.halign = 'right'; }
+    };
+    const band = (label: string, amount: number) => [[{ content: label, colSpan: 4 }, money(amount)]];
+    // Column widths apply only to body rows, so the headings are rows too.
+    const headings = (body: RowInput[], styles: Partial<Styles>) => autoTable(doc, { ...table, startY: y, body, bodyStyles: { ...styles, fontStyle: 'bold' }, theme: 'plain' });
+    headings([['Date', 'Particular', 'Reference', 'Book', 'Amount']], HEAD_STYLES);
+    y = tableEnd(doc);
+    for (const s of sections) {
+      // Leaves room for the heading, its first category and one entry, so that no heading ends a page.
+      if (y > pageH - 38) { doc.addPage(); y = 14; }
+      headings(band(s.title, s.total), { fillColor: sectionFill, textColor: [15, 23, 42], fontSize: 8.4 });
+      y = tableEnd(doc);
+      for (const r of s.rows) {
+        if (y > pageH - 30) { doc.addPage(); y = 14; }
+        autoTable(doc, {
+          ...table,
+          startY: y,
+          // The category is the table's head, so it repeats when its entries run on to another page.
+          head: band(`${pdfText(r.label)} (${r.entries.length} ${plural(r.entries.length, 'entry', 'entries')})`, r.amount),
+          headStyles: { fillColor: lineFill, textColor: [15, 23, 42] },
+          body: r.entries.map(e => [pdfText(formatDisplayDate(e.date)), pdfText(e.particular || '-'), pdfText(e.reference || '-'), e.book, money(e.amount)])
+        });
+        y = tableEnd(doc);
+      }
+    }
+    y += 7;
+  };
+  addDetails(fullStatement.receipts, [204, 251, 241], [240, 253, 250]);
+  addDetails(fullStatement.payments, [254, 243, 199], [255, 251, 235]);
 
   // 3. Dashboard Visual Analytics
   const { category: catImg, balances: liqImg } = charts;

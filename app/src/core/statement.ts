@@ -1,5 +1,5 @@
 import type { AppState, Book, Entry } from './types';
-import { comparePeriods, getEntryPeriod, toNum } from './format';
+import { comparePeriods, getEntryPeriod, normalizeDateStr, toNum } from './format';
 import { computeIncomeExpense, pairTransfers, sumEntries, toPaise, type CategoryTotal } from './incomeExpense';
 
 // The receipts and payments statement: opening balances and money in on the
@@ -83,4 +83,16 @@ export function statementCells(statement: Statement): { cells: [string, number |
   const body = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => [left[i] ?? blank, right[i] ?? blank] as const);
   return [...body, [['Total', statement.receipts.total, true], ['Total', statement.payments.total, true]] as const]
     .map(([l, r]) => ({ cells: [l[0], l[1], r[0], r[1]], isTotal: [l[2], r[2]] }));
+}
+
+/** The lines of one side that have entries behind them, oldest entry first. Entries without a readable date come last. */
+export function statementDetails(side: StatementSide): StatementSection[] {
+  const sortKey = (e: Entry) => (getEntryPeriod(e.date) === 'Undated' ? '9999' : normalizeDateStr(e.date));
+  return side.sections
+    .map(s => ({
+      ...s,
+      rows: s.rows.filter(r => r.entries.length > 0)
+        .map(r => ({ ...r, entries: [...r.entries].sort((a, b) => sortKey(a).localeCompare(sortKey(b))) }))
+    }))
+    .filter(s => s.rows.length > 0);
 }
