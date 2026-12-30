@@ -1,6 +1,5 @@
 import { jsPDF } from 'jspdf';
 import autoTable, { type CellHookData } from 'jspdf-autotable/es';
-import logoDataUrl from '../assets/logo.png?inline';
 import { formatDisplayDate, formatMoneyPdf, formatMonthLabel, normalizeDateStr, todayIso, toNum } from '../core/format';
 import { buildProjectionReport, isStarted, reportRows, type Projection } from '../core/projection';
 import { compareBookNumbersNatural, STREET } from '../core/records';
@@ -8,6 +7,7 @@ import { buildStatement, statementCells } from '../core/statement';
 import { computeCategoryReport, computeMonthlyFlow, computeTotals } from '../core/totals';
 import type { AppState } from '../core/types';
 import { yearOfBooks } from '../core/yearEnd';
+import { drawBanner, drawFooters, HEAD_STYLES, MARGIN } from './letterhead';
 
 // The on-date summary report. It leaves out the detailed BankBook and CashBook
 // ledgers on purpose. This module loads only when a PDF is asked for.
@@ -36,28 +36,10 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const margin = 12;
-  let y = 14;
+  const margin = MARGIN;
+  let y = 33;
 
-  // Top Banner Header
-  doc.setFillColor(12, 45, 44);
-  doc.rect(0, 0, pageW, 28, 'F');
-  const logoSize = 22;
-  const titleX = margin + logoSize + 4;
-  doc.addImage(logoDataUrl, 'PNG', margin, 3, logoSize, logoSize);
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('Sri Ayyappa Swamy Seva Sangam', titleX, 11);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(204, 251, 241);
-  doc.text(`Komaleeswaranpet, Chennai - 600 002  |  Income & Expenses - ${yearOfBooks(state, todayIso()).startYear}`, titleX, 17);
-  doc.text(`On-Date Financial Summary Report (As of ${formatDisplayDate(asOfDate)})`, titleX, 22.5);
-  doc.setFontSize(7.5);
-  doc.text(`Generated: ${new Date().toLocaleString('en-IN')}`, pageW - margin, 22.5, { align: 'right' });
-
-  y = 33;
+  drawBanner(doc, `Income & Expenses - ${yearOfBooks(state, todayIso()).startYear}`, `On-Date Financial Summary Report (As of ${formatDisplayDate(asOfDate)})`);
 
   // 5-Card KPI Highlight Strip
   const kpiCards: { label: string; value: string; fill: Rgb; txt: Rgb }[] = [
@@ -111,7 +93,7 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
       ['Cheques & NEFT', `${t.instruments.length} Recs (${t.neft.length} NEFT)`, money(t.clearedAmt), money(t.pendingAmt), money(t.instrumentAmt)]
     ],
     styles: { fontSize: 7.8, cellPadding: 2 },
-    headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+    headStyles: HEAD_STYLES,
     columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right', fontStyle: 'bold' } }
   });
   y = tableEnd(doc) + 7;
@@ -125,7 +107,7 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     head: [['Receipts', 'Amount', 'Payments', 'Amount']],
     body: statement.map(({ cells }) => cells.map(c => (typeof c === 'number' ? money(c) : c))),
     styles: { fontSize: 7.6, cellPadding: 1.6 },
-    headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+    headStyles: HEAD_STYLES,
     columnStyles: { 0: { cellWidth: 61 }, 1: { halign: 'right', cellWidth: 32 }, 2: { cellWidth: 61 }, 3: { halign: 'right', cellWidth: 32 } },
     didParseCell: data => {
       if (data.section !== 'body') return;
@@ -171,7 +153,7 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     head: [['Period', 'Entries', 'Receipt (+)', 'Payment (-)', 'Net Flow', 'Cumulative']],
     body: mBody,
     styles: { fontSize: 7.6, cellPadding: 1.8 },
-    headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+    headStyles: HEAD_STYLES,
     columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } },
     didParseCell: boldTotalRow(mBody, mRows.length > 0)
   });
@@ -194,7 +176,7 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     head: [['Category', 'Entries', 'Receipt (+)', 'Payment (-)', 'Net Amount', 'Exp Share']],
     body: cBody,
     styles: { fontSize: 7.6, cellPadding: 1.8 },
-    headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+    headStyles: HEAD_STYLES,
     columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } },
     didParseCell: boldTotalRow(cBody, cRows.length > 0)
   });
@@ -221,7 +203,7 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     head: [['Book Type', 'Book No.', 'Date', 'Responsible', 'Total Amount', 'Remarks', 'Street Names', '% Share']],
     body: bcBody,
     styles: { fontSize: 7.0, cellPadding: 1.6 },
-    headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+    headStyles: HEAD_STYLES,
     columnStyles: { 4: { halign: 'right', fontStyle: 'bold' }, 7: { halign: 'right' } },
     didParseCell: boldTotalRow(bcBody, bcGrouped.length > 0)
   });
@@ -263,7 +245,7 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
     head: [['#', 'Date', 'Type', 'Ref #', 'Payee / Beneficiary', 'Remarks', 'Amount', 'Cleared', 'Status']],
     body: chqBody,
     styles: { fontSize: 7.2, cellPadding: 1.7 },
-    headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+    headStyles: HEAD_STYLES,
     columnStyles: { 0: { halign: 'center' }, 6: { halign: 'right', fontStyle: 'bold' } },
     didParseCell: boldTotalRow(chqBody, t.instruments.length > 0)
   });
@@ -282,21 +264,13 @@ export function buildSummaryPdf(state: AppState, asOfDate: string, charts: Chart
       head: [['Expense', 'Projected', 'Actual', 'Left']],
       body: pBody,
       styles: { fontSize: 7.6, cellPadding: 1.6 },
-      headStyles: { fillColor: [15, 61, 58], textColor: 255 },
+      headStyles: HEAD_STYLES,
       columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
       didParseCell: boldTotalRow(pBody, true)
     });
   }
 
-  // Page Number Footers
-  const pageCount = doc.getNumberOfPages();
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i);
-    doc.setFontSize(7.5);
-    doc.setTextColor(148, 163, 184);
-    doc.text(`Sri Ayyappa Swamy Seva Sangam · On-Date Summary (${asOfDate})`, margin, pageH - 6);
-    doc.text(`Page ${i} of ${pageCount}`, pageW - margin, pageH - 6, { align: 'right' });
-  }
+  drawFooters(doc, `On-Date Summary (${asOfDate})`);
 
   return doc;
 }
