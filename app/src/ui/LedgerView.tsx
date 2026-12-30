@@ -6,6 +6,7 @@ import type { Book, Entry, LedgerRow } from '../core/types';
 import { deleteEntry } from '../store/actions';
 import { getState, useAppState } from '../store/appStore';
 import { openModal } from '../store/uiStore';
+import { downloadBookPdf } from './downloadPdf';
 import { exportBookCsv } from './exports';
 import { EmptyCards, EmptyRow, FILTER, PeriodSelect, RowAction, TableHead, useMoney, validOption } from './shared';
 
@@ -31,7 +32,7 @@ export function LedgerView({ book }: { book: Book }) {
   const state = useAppState(s => s);
   const money = useMoney();
   const [search, setSearch] = useState('');
-  const [type, setType] = useState('ALL');
+  const [type, setType] = useState<Entry['type'] | 'ALL'>('ALL');
   const [pickedCategory, setCategory] = useState('ALL');
   const [pickedMonth, setMonth] = useState('ALL');
   const [pageSize, setPageSize] = useState('25');
@@ -77,12 +78,13 @@ export function LedgerView({ book }: { book: Book }) {
           </div>
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 sm:ml-auto">
             <button id={`btnExport${book}Csv`} type="button" className="min-h-[40px] px-4 py-2 rounded-xl border border-stone-200 bg-white text-slate-700 hover:bg-stone-50 text-xs sm:text-sm font-medium shadow-sm transition cursor-pointer" onClick={() => exportBookCsv(book)}>Export CSV</button>
-            <button id={`btnAdd${book}Entry`} type="button" className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer" onClick={() => openModal({ kind: 'entry', entry: null, book })}>+ Add Entry</button>
+            <button id={`btnDownload${book}Pdf`} type="button" disabled={!rows.length} className="disabled:opacity-40 disabled:cursor-not-allowed min-h-[40px] px-4 py-2 rounded-xl border border-stone-200 bg-white text-slate-700 hover:bg-stone-50 text-xs sm:text-sm font-medium shadow-sm transition cursor-pointer" onClick={() => void downloadBookPdf(book, { search, type, category, month }, rows)}>Download PDF</button>
+            <button id={`btnAdd${book}Entry`} type="button" className="col-span-2 min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer" onClick={() => openModal({ kind: 'entry', entry: null, book })}>+ Add Entry</button>
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 mb-4 sm:mb-5">
           <input id={`${id}Search`} type="text" placeholder="Search particulars, voucher/ref..." className={FILTER} value={search} onChange={e => filterBy(setSearch)(e.target.value)} />
-          <select id={`${id}TypeFilter`} aria-label={`${book} Type Filter`} className={FILTER} value={type} onChange={e => filterBy(setType)(e.target.value)}>
+          <select id={`${id}TypeFilter`} aria-label={`${book} Type Filter`} className={FILTER} value={type} onChange={e => filterBy(v => setType(v as Entry['type'] | 'ALL'))(e.target.value)}>
             <option value="ALL">All Types (Receipt &amp; Payment)</option>
             <option value="INWARD">Receipt (+)</option>
             <option value="OUTWARD">Payment (-)</option>

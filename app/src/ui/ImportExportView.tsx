@@ -8,7 +8,7 @@ import { currentSheetId, getState, hasUnsyncedChanges, update, useAppState } fro
 import { isSignedIn, useSession } from '../store/sessionStore';
 import { showToast } from '../store/uiStore';
 import { getLayout, moveToSheet, pull, push, signInAndPull, unsavedFrom } from '../sync/engine';
-import { downloadPdf } from './downloadPdf';
+import { downloadBookPdf, downloadPdf } from './downloadPdf';
 import { booksYear, exportAllLedgersCsv, exportBackupCsv, exportBookCsv, exportChequesCsv, exportCollectionsCsv } from './exports';
 import { FILTER } from './shared';
 import { YearEndCard } from './YearEndCard';
@@ -196,6 +196,8 @@ export function ImportExportView() {
             <button id="btnExportBookColCsvPanel" onClick={exportCollectionsCsv} type="button" className="min-h-[42px] px-4 py-2.5 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-xs sm:text-sm font-semibold text-left shadow-sm transition cursor-pointer">Export Book Collection CSV</button>
             <button id="btnExportAllCsv" onClick={exportAllLedgersCsv} type="button" className="min-h-[42px] px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold text-left transition cursor-pointer">Export All Ledgers CSV</button>
             <button id="btnDownloadPdfPanel" onClick={() => void downloadPdf()} type="button" className="min-h-[42px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#0f3d3a] to-teal-700 hover:from-[#114a46] hover:to-teal-800 text-white text-xs sm:text-sm font-semibold text-left shadow-sm transition cursor-pointer">Download On-Date PDF Summary</button>
+            <button id="btnDownloadBankPdfPanel" onClick={() => void downloadBookPdf('Bank')} type="button" className="min-h-[42px] px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold text-left transition cursor-pointer">Download BankBook PDF</button>
+            <button id="btnDownloadCashPdfPanel" onClick={() => void downloadBookPdf('Cash')} type="button" className="min-h-[42px] px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold text-left transition cursor-pointer">Download CashBook PDF</button>
             <button id="btnBackupFullCsv" onClick={exportBackupCsv} type="button" className="min-h-[42px] px-4 py-2.5 rounded-xl border border-teal-200 bg-teal-50/70 hover:bg-teal-100/70 text-teal-900 text-xs sm:text-sm font-semibold text-left transition cursor-pointer">Backup Full CSV</button>
             <label htmlFor="csvBackupRestoreInput" className="min-h-[42px] px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold text-left transition cursor-pointer flex items-center">
               Restore CSV Backup
