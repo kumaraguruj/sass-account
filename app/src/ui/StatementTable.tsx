@@ -8,7 +8,12 @@ import { useMoney } from './shared';
 const TOP_ROWS = 8;
 const LABEL = 'py-1.5 pl-4 pr-3 align-top';
 const AMOUNT = 'py-1.5 pl-3 pr-4 text-right align-top whitespace-nowrap';
-const ROW_BUTTON = 'w-full text-left cursor-pointer text-slate-800 hover:text-teal-800 hover:underline underline-offset-2';
+const ROW_BUTTON = 'w-full text-left cursor-pointer font-semibold text-slate-900 hover:text-teal-800 hover:underline underline-offset-2';
+
+/** Each side has its own color, on the section headers and, lighter, on the categories that are open. */
+interface Tone { edge: string; section: string; open: string }
+const RECEIPTS_TONE: Tone = { edge: 'border-t-teal-600', section: 'bg-teal-100 text-teal-900', open: 'bg-teal-50' };
+const PAYMENTS_TONE: Tone = { edge: 'border-t-amber-600', section: 'bg-amber-100 text-amber-900', open: 'bg-amber-50' };
 
 function EntryList({ entries }: { entries: Entry[] }) {
   const money = useMoney();
@@ -26,12 +31,13 @@ function EntryList({ entries }: { entries: Entry[] }) {
   );
 }
 
-function Row({ row }: { row: StatementRow }) {
+function Row({ row, tone }: { row: StatementRow; tone: Tone }) {
   const money = useMoney();
-  const [isOpen, setOpen] = useFold();
+  const [isFoldOpen, setOpen] = useFold();
+  const isOpen = isFoldOpen && row.entries.length > 0; // a balance has nothing to open
   return (
     <>
-      <tr className="bg-white">
+      <tr className={isOpen ? tone.open : 'bg-white'}>
         <td className={LABEL}>
           {row.entries.length
             ? (
@@ -41,11 +47,11 @@ function Row({ row }: { row: StatementRow }) {
               </button>
             ) : <span className="text-slate-800">{row.label}</span>}
         </td>
-        <td className={`${AMOUNT} text-slate-900${row.amount < 0 ? ' is-negative' : ''}`}>{money(row.amount)}</td>
+        <td className={`${AMOUNT} text-slate-900${row.entries.length ? ' font-semibold' : ''}${row.amount < 0 ? ' is-negative' : ''}`}>{money(row.amount)}</td>
       </tr>
       {isOpen && (
         <tr className="bg-white">
-          <td colSpan={2} className="px-4 pb-2"><div className="px-3 rounded-lg bg-stone-50"><EntryList entries={row.entries} /></div></td>
+          <td colSpan={2} className="px-4 pt-1.5 pb-2"><div className="px-3 rounded-lg bg-stone-50"><EntryList entries={row.entries} /></div></td>
         </tr>
       )}
     </>
@@ -53,7 +59,7 @@ function Row({ row }: { row: StatementRow }) {
 }
 
 /** Long sections show their largest rows and one line for the rest, so the column still adds up. */
-function Section({ section: s }: { section: StatementSection }) {
+function Section({ section: s, tone }: { section: StatementSection; tone: Tone }) {
   const money = useMoney();
   const [isExpanded, setExpanded] = useFold();
   const canCollapse = s.rows.length > TOP_ROWS + 1;
@@ -61,8 +67,8 @@ function Section({ section: s }: { section: StatementSection }) {
   const hidden = s.rows.slice(shown.length);
   return (
     <tbody className="border-t border-stone-200/80 after:block after:h-1.5">
-      <tr className="bg-white"><th colSpan={2} scope="colgroup" className="pt-3 pb-1 px-4 text-left font-bold text-slate-900">{s.title}</th></tr>
-      {shown.map(r => <Row key={r.label} row={r} />)}
+      <tr className={tone.section}><th colSpan={2} scope="colgroup" className="py-2 px-4 text-left font-bold">{s.title}</th></tr>
+      {shown.map(r => <Row key={r.label} row={r} tone={tone} />)}
       {canCollapse && (
         <tr className="bg-white">
           <td className={LABEL}>
@@ -74,7 +80,7 @@ function Section({ section: s }: { section: StatementSection }) {
         </tr>
       )}
       {s.totalLabel && (
-        <tr className="bg-white font-semibold text-slate-900">
+        <tr className="bg-white font-bold text-slate-900">
           <td className={`${LABEL} pb-3`}>{s.totalLabel}</td>
           <td className={`${AMOUNT} pb-3`}><span className="inline-block border-t border-slate-400 pt-1 -mt-1">{money(s.total)}</span></td>
         </tr>
@@ -83,13 +89,13 @@ function Section({ section: s }: { section: StatementSection }) {
   );
 }
 
-function Side({ id, side, color }: { id: string; side: StatementSide; color: string }) {
+function Side({ id, side, tone }: { id: string; side: StatementSide; tone: Tone }) {
   const money = useMoney();
   return (
     <div className="flex flex-col min-w-0">
-      <h4 id={`${id}Title`} className={`px-4 py-2.5 text-sm font-bold text-slate-900 bg-slate-50 border-t-[3px] ${color}`}>{side.title}</h4>
+      <h4 id={`${id}Title`} className={`px-4 py-2.5 text-sm font-bold text-slate-900 bg-slate-50 border-t-[3px] ${tone.edge}`}>{side.title}</h4>
       <table id={id} aria-labelledby={`${id}Title`} className="w-full border-collapse text-sm tabular-nums">
-        {side.sections.map(s => <Section key={s.title} section={s} />)}
+        {side.sections.map(s => <Section key={s.title} section={s} tone={tone} />)}
       </table>
       <p className="mt-auto flex justify-between gap-4 px-4 py-3 bg-slate-100 border-t border-slate-300 font-bold text-slate-900 tabular-nums">
         <span>Total</span><span id={`${id}Total`}>{money(side.total)}</span>
@@ -104,8 +110,8 @@ export function StatementTable({ statement }: { statement: Statement }) {
       <h3 className="text-sm font-bold text-slate-900">Receipts and payments, with balances</h3>
       <p className="text-xs text-slate-600 mt-0.5 mb-3">Both sides come to the same total. Choose a line to see its entries.</p>
       <div className="grid grid-cols-1 md:grid-cols-2 rounded-xl border border-stone-300/80 overflow-hidden divide-y md:divide-y-0 md:divide-x divide-stone-300/80">
-        <Side id="ieReceipts" side={statement.receipts} color="border-t-teal-600" />
-        <Side id="iePayments" side={statement.payments} color="border-t-amber-600" />
+        <Side id="ieReceipts" side={statement.receipts} tone={RECEIPTS_TONE} />
+        <Side id="iePayments" side={statement.payments} tone={PAYMENTS_TONE} />
       </div>
     </div>
   );
